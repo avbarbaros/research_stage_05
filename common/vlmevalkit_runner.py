@@ -79,9 +79,10 @@ class VLMEvalKitRunner:
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
         # Build config JSON for VLMEvalKit 0.2+ (--config replaces --data/--model)
+        # Resolve to absolute paths since subprocess cwd is the VLMEvalKit repo dir
         model_config = {
             "class": self.model_name,
-            "model_path": str(model_path),
+            "model_path": str(Path(model_path).resolve()),
         }
         if extra_kwargs:
             model_config.update(extra_kwargs)
@@ -95,7 +96,7 @@ class VLMEvalKitRunner:
             "data": data_config,
         }
 
-        config_file = self.work_dir / f"{model_label}_config.json"
+        config_file = self.work_dir.resolve() / f"{model_label}_config.json"
         config_file.parent.mkdir(parents=True, exist_ok=True)
         with open(config_file, "w") as f:
             json.dump(config_dict, f, indent=2)
@@ -106,7 +107,7 @@ class VLMEvalKitRunner:
             self.python,
             str(self.repo_dir / "run.py"),
             "--config", str(config_file),
-            "--work-dir", str(self.work_dir / model_label),
+            "--work-dir", str(self.work_dir.resolve() / model_label),
             "--verbose",
         ]
 
