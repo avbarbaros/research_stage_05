@@ -49,6 +49,10 @@ echo "Installing VLMEvalKit dependencies..."
 $PIP install --upgrade pip
 $PIP install -e "$REPO_DIR"
 
+# Install optional deps that VLMEvalKit imports unconditionally
+echo "Installing optional VLMEvalKit dependencies..."
+$PIP install rouge_score 2>/dev/null || true
+
 # Patch attention implementation if needed (flash_attention_2 → sdpa)
 echo "Patching attention implementation for compatibility..."
 find "$REPO_DIR" -name "*.py" -exec sed -i \
