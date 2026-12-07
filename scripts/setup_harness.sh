@@ -1,37 +1,24 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Setup VLMEvalKit in isolated venv (adapted from Stage 0)
+# Setup lmms-eval in isolated venv
 # ============================================================================
 # Usage:
-#   bash scripts/setup_harness.sh [--repo-dir DIR] [--venv DIR]
+#   bash scripts/setup_harness.sh [--venv DIR]
 #
 # Defaults match config.yaml paths for Colab.
 # ============================================================================
 
 set -euo pipefail
 
-REPO_DIR="${1:-/content/MMRM/src/VLMEvalKit}"
-VENV_DIR="${2:-/content/MMRM/venvs/vlmevalkit}"
+VENV_DIR="${1:-/content/MMRM/venvs/lmms_eval}"
 
-echo "=== VLMEvalKit Setup ==="
-echo "  Repo: $REPO_DIR"
+echo "=== lmms-eval Setup ==="
 echo "  Venv: $VENV_DIR"
-
-# --- Clone or update repo ---
-if [ -d "$REPO_DIR/.git" ]; then
-    echo "Updating existing VLMEvalKit repo..."
-    cd "$REPO_DIR" && git pull --ff-only || true
-else
-    echo "Cloning VLMEvalKit..."
-    mkdir -p "$(dirname "$REPO_DIR")"
-    git clone https://github.com/open-compass/VLMEvalKit.git "$REPO_DIR"
-fi
 
 # --- Create venv ---
 if [ ! -d "$VENV_DIR" ]; then
     echo "Creating isolated venv at $VENV_DIR..."
     # --without-pip: Colab's system Python often lacks ensurepip.
-    # We bootstrap pip manually afterwards.
     python3 -m venv --without-pip "$VENV_DIR"
 fi
 
@@ -44,25 +31,29 @@ if [ ! -f "$PIP" ]; then
     curl -sS https://bootstrap.pypa.io/get-pip.py | "$PYTHON"
 fi
 
-# --- Install deps ---
-echo "Installing VLMEvalKit dependencies..."
+# --- Install lmms-eval ---
+echo "Installing lmms-eval..."
 $PIP install --upgrade pip
-$PIP install -e "$REPO_DIR"
-
-# Install optional deps that VLMEvalKit imports unconditionally
-echo "Installing optional VLMEvalKit dependencies..."
-$PIP install rouge_score 2>/dev/null || true
-
-# Patch attention implementation if needed (flash_attention_2 → sdpa)
-echo "Patching attention implementation for compatibility..."
-find "$REPO_DIR" -name "*.py" -exec sed -i \
-    's/attn_implementation="flash_attention_2"/attn_implementation="sdpa"/g' {} + 2>/dev/null || true
+$PIP install lmms-eval
 
 # --- Verify ---
 echo "Verifying installation..."
-$PYTHON -c "import vlmeval; print(f'VLMEvalKit version: {vlmeval.__version__ if hasattr(vlmeval, \"__version__\") else \"OK\"}')"
+$PYTHON -m lmms_eval --help | head -5
+echo ""
+
+# Check that target tasks are available
+echo "Checking task availability..."
+$PYTHON -c "
+from lmms_eval.tasks import TaskManager
+tm = TaskManager()
+for task in ['blink', 'mmvp']:
+    if task in tm.all_tasks:
+        print(f'  {task}: available')
+    else:
+        print(f'  {task}: NOT FOUND')
+" 2>/dev/null || echo "  (task check skipped — will verify at runtime)"
 
 echo ""
 echo "=== Setup complete ==="
 echo "  Python: $PYTHON"
-echo "  Run evaluations with: $PYTHON $REPO_DIR/run.py --data BLINK MMVP --model ..."
+echo "  Run: $PYTHON -m lmms_eval --model qwen2_5_vl --tasks blink,mmvp ..."

@@ -20,11 +20,10 @@ merged_models:
   sft_baseline: "outputs/merged_models/sft_baseline"
   rl_grpo: "outputs/merged_models/rl_grpo"
 
-vlmevalkit:
-  repo_dir: "/content/MMRM/src/VLMEvalKit"
-  venv: "/content/MMRM/venvs/vlmevalkit"
-  work_dir: "outputs/vlmevalkit"
-  model_name: "Qwen2VLChat"
+lmms_eval:
+  venv: "/content/MMRM/venvs/lmms_eval"
+  work_dir: "outputs/lmms_eval"
+  model_type: "qwen2_5_vl"
 
 # ---------------------------------------------------------------------------
 # E5.1 — Diagnostic sweep

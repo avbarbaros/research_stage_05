@@ -181,6 +181,6 @@ def load_benchmark(name: str, **kwargs) -> list[BenchmarkItem]:
         raise KeyError(
             f"Unknown benchmark: {name!r}. "
             f"Available: {sorted(LOADERS.keys())}. "
-            f"For other benchmarks, use VLMEvalKit (Path A)."
+            f"For other benchmarks, use lmms-eval (Path A)."
         )
     return LOADERS[name](**kwargs)

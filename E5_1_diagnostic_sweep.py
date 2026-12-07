@@ -5,17 +5,17 @@ Evaluate the Stage 4 RL model and its SFT baseline on perception and
 reasoning benchmarks (BLINK, MMVP, optionally MathVerse and EMMA).
 
 Two evaluation paths:
-  Path A — VLMEvalKit harness in isolated venv (requires merged models)
+  Path A — lmms-eval harness in isolated venv (requires merged models)
   Path B — Custom inference + scoring (fallback)
 
 Usage:
-    # Default: BLINK + MMVP via VLMEvalKit
+    # Default: BLINK + MMVP via lmms-eval
     python E5_1_diagnostic_sweep.py --config config.yaml
 
     # Include secondary benchmarks (MathVerse, EMMA)
     python E5_1_diagnostic_sweep.py --config config.yaml --include-secondary
 
-    # Force custom inference (skip VLMEvalKit)
+    # Force custom inference (skip lmms-eval)
     python E5_1_diagnostic_sweep.py --config config.yaml --custom-only
 
     # Single model only
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> None:
         parser.add_argument("--include-secondary", action="store_true",
                             help="Include MathVerse and EMMA benchmarks")
         parser.add_argument("--custom-only", action="store_true",
-                            help="Force custom inference path (skip VLMEvalKit)")
+                            help="Force custom inference path (skip lmms-eval)")
         parser.add_argument("--models", nargs="*", default=None,
                             help="Model keys to evaluate (default: all in config)")
 
@@ -66,10 +66,18 @@ def main(argv: list[str] | None = None) -> None:
     all_results: dict[str, dict[str, dict]] = {}
 
     if not args.custom_only:
-        all_results = _run_vlmevalkit_path(cfg, model_keys, benchmarks, output_dir)
+        all_results = _run_harness_path(cfg, model_keys, benchmarks, output_dir)
 
-    if not all_results:
-        log.info("Falling back to custom inference path")
+    # Fallback: if no model produced any benchmark scores, use custom inference
+    has_scores = any(
+        bool(scores) for scores in all_results.values()
+    ) if all_results else False
+
+    if not has_scores:
+        if all_results:
+            log.warning("lmms-eval produced no scores — falling back to custom inference")
+        else:
+            log.info("Falling back to custom inference path")
         all_results = _run_custom_path(cfg, model_keys, benchmarks, output_dir)
 
     # --- Capability profile ---
@@ -99,25 +107,24 @@ def main(argv: list[str] | None = None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Path A — VLMEvalKit
+# Path A — lmms-eval
 # ---------------------------------------------------------------------------
 
-def _run_vlmevalkit_path(
+def _run_harness_path(
     cfg: dict, model_keys: list[str], benchmarks: list[str], output_dir: Path,
 ) -> dict[str, dict[str, dict]]:
-    """Run evaluation via VLMEvalKit subprocess."""
+    """Run evaluation via lmms-eval subprocess."""
     from common.config import get
-    from common.vlmevalkit_runner import VLMEvalKitRunner
+    from common.lmms_eval_runner import LmmsEvalRunner
 
-    runner = VLMEvalKitRunner(
-        repo_dir=get(cfg, "vlmevalkit.repo_dir", ""),
-        venv=get(cfg, "vlmevalkit.venv", ""),
-        work_dir=get(cfg, "vlmevalkit.work_dir", "outputs/vlmevalkit"),
-        model_name=get(cfg, "vlmevalkit.model_name", "Qwen2_5_VL_7B_Instruct"),
+    runner = LmmsEvalRunner(
+        venv=get(cfg, "lmms_eval.venv", ""),
+        work_dir=get(cfg, "lmms_eval.work_dir", "outputs/lmms_eval"),
+        model_type=get(cfg, "lmms_eval.model_type", "qwen2_5_vl"),
     )
 
     if not runner.available:
-        log.warning("VLMEvalKit not available — will fall back to custom path")
+        log.warning("lmms-eval not available — will fall back to custom path")
         return {}
 
     all_results = {}
@@ -131,7 +138,7 @@ def _run_vlmevalkit_path(
             continue
 
         log.info("=" * 60)
-        log.info("Evaluating %s via VLMEvalKit", model_key)
+        log.info("Evaluating %s via lmms-eval", model_key)
         log.info("=" * 60)
 
         try:
@@ -142,7 +149,7 @@ def _run_vlmevalkit_path(
             )
             all_results[model_key] = results
         except Exception as e:
-            log.error("VLMEvalKit failed for %s: %s", model_key, e)
+            log.error("lmms-eval failed for %s: %s", model_key, e)
             continue
 
     return all_results
