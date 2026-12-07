@@ -78,22 +78,23 @@ class VLMEvalKitRunner:
 
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
-        # Build model kwargs JSON for --model-kwargs
-        model_kwargs = {"model_path": str(model_path)}
+        # Build config JSON mapping model name → kwargs (VLMEvalKit 0.2+)
+        model_config = {"model_path": str(model_path)}
         if extra_kwargs:
-            model_kwargs.update(extra_kwargs)
+            model_config.update(extra_kwargs)
+        config_dict = {self.model_name: model_config}
 
-        # Write kwargs to temp file (avoids shell escaping issues)
-        kwargs_file = self.work_dir / f"{model_label}_kwargs.json"
-        with open(kwargs_file, "w") as f:
-            json.dump(model_kwargs, f)
+        config_file = self.work_dir / f"{model_label}_config.json"
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(config_file, "w") as f:
+            json.dump(config_dict, f)
 
         cmd = [
             self.python,
             str(self.repo_dir / "run.py"),
             "--data", *benchmarks,
             "--model", self.model_name,
-            "--model-kwargs", f"model_path={model_path}",
+            "--config", str(config_file),
             "--work-dir", str(self.work_dir / model_label),
             "--verbose",
         ]
