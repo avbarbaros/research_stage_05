@@ -24,7 +24,7 @@ vlmevalkit:
   repo_dir: "/content/MMRM/src/VLMEvalKit"
   venv: "/content/MMRM/venvs/vlmevalkit"
   work_dir: "outputs/vlmevalkit"
-  model_name: "Qwen2_5_VL_7B_Instruct"
+  model_name: "Qwen2VLChat"
 
 # ---------------------------------------------------------------------------
 # E5.1 — Diagnostic sweep

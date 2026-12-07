@@ -25,7 +25,7 @@ class VLMEvalKitRunner:
         repo_dir: str,
         venv: str,
         work_dir: str,
-        model_name: str = "Qwen2_5_VL_7B_Instruct",
+        model_name: str = "Qwen2VLChat",
     ):
         self.repo_dir = Path(repo_dir)
         self.venv = Path(venv)
