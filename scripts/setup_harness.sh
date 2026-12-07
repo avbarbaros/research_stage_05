@@ -30,11 +30,19 @@ fi
 # --- Create venv ---
 if [ ! -d "$VENV_DIR" ]; then
     echo "Creating isolated venv at $VENV_DIR..."
-    python3 -m venv "$VENV_DIR"
+    # --without-pip: Colab's system Python often lacks ensurepip.
+    # We bootstrap pip manually afterwards.
+    python3 -m venv --without-pip "$VENV_DIR"
 fi
 
 PYTHON="$VENV_DIR/bin/python"
 PIP="$VENV_DIR/bin/pip"
+
+# --- Bootstrap pip if missing ---
+if [ ! -f "$PIP" ]; then
+    echo "Bootstrapping pip into venv..."
+    curl -sS https://bootstrap.pypa.io/get-pip.py | "$PYTHON"
+fi
 
 # --- Install deps ---
 echo "Installing VLMEvalKit dependencies..."
