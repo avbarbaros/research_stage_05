@@ -35,6 +35,8 @@ fi
 echo "Installing lmms-eval..."
 $PIP install --upgrade pip
 $PIP install lmms-eval
+# Pin filelock <4 — lmms-eval imports filelock._api which was removed in 4.x
+$PIP install "filelock>=3.13,<4"
 
 # --- Verify ---
 echo "Verifying installation..."

@@ -90,14 +90,19 @@ class LmmsEvalRunner:
                 text=True,
                 timeout=7200,
             )
-            if result.returncode != 0:
+            combined = result.stdout + result.stderr
+            if result.returncode != 0 or "Error during evaluation" in combined:
                 log.error(
                     "lmms-eval failed (rc=%d):\nSTDOUT:\n%s\nSTDERR:\n%s",
                     result.returncode,
                     result.stdout[-3000:],
                     result.stderr[-3000:],
                 )
-                raise RuntimeError(f"lmms-eval exited with code {result.returncode}")
+                raise RuntimeError(
+                    f"lmms-eval exited with code {result.returncode}"
+                    if result.returncode != 0
+                    else "lmms-eval reported an error (see log above)"
+                )
             log.info("lmms-eval completed successfully")
         except subprocess.TimeoutExpired:
             log.error("lmms-eval timed out after 2 hours")
