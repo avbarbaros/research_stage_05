@@ -1,0 +1,105 @@
+# ============================================================================
+# Stage 5 — Evaluation, Critique, and the Perception Bottleneck
+# ============================================================================
+
+model:
+  base: "Qwen/Qwen2.5-VL-7B-Instruct"
+  dtype: "bfloat16"
+  max_pixels: 1003520
+  attn_implementation: "sdpa"
+
+adapters:
+  sft_baseline:
+    name: "SFT Baseline (E4.1)"
+    path: "/content/drive/MyDrive/MMRM/research_stage_04/outputs/e4_1/e4_1_sft_baseline_20261127_191312/adapter_final"
+  rl_grpo:
+    name: "GRPO RL (E4.2, seed 42)"
+    path: "/content/drive/MyDrive/MMRM/research_stage_04/outputs/e4_2/e4_2_grpo_s42/adapter_final"
+
+merged_models:
+  sft_baseline: "outputs/merged_models/sft_baseline"
+  rl_grpo: "outputs/merged_models/rl_grpo"
+
+vlmevalkit:
+  repo_dir: "/content/MMRM/src/VLMEvalKit"
+  venv: "/content/MMRM/venvs/vlmevalkit"
+  work_dir: "outputs/vlmevalkit"
+  model_name: "Qwen2_5_VL_7B_Instruct"
+
+# ---------------------------------------------------------------------------
+# E5.1 — Diagnostic sweep
+# ---------------------------------------------------------------------------
+e5_1:
+  benchmarks:
+    primary:
+      - BLINK
+      - MMVP
+    secondary:
+      - MathVerse_MINI
+      - MathVerse_MINI_Text_Dominant
+      - MathVerse_MINI_Text_Lite
+      - MathVerse_MINI_Vision_Intensive
+      - MathVerse_MINI_Vision_Dominant
+      - MathVerse_MINI_Vision_Only
+      - EMMA
+  models:
+    - sft_baseline
+    - rl_grpo
+
+# ---------------------------------------------------------------------------
+# E5.2 — Perception vs reasoning decomposition
+# ---------------------------------------------------------------------------
+e5_2:
+  source_benchmarks:
+    - MathVista
+    - MMMU
+  sample_size: 300
+  judge_model: "self"
+  categories:
+    - PERCEPTION
+    - REASONING
+    - AMBIGUOUS
+
+# ---------------------------------------------------------------------------
+# E5.3 — Oracle perception
+# ---------------------------------------------------------------------------
+e5_3:
+  captioner_model: "base"
+  benchmarks:
+    - MathVista
+    - MMMU
+  max_caption_tokens: 512
+
+# ---------------------------------------------------------------------------
+# E5.4 — Shortcut audit
+# ---------------------------------------------------------------------------
+e5_4:
+  benchmarks:
+    - MMMU
+    - MathVista
+    - BLINK
+
+# ---------------------------------------------------------------------------
+# E5.5 — CoT quality assessment
+# ---------------------------------------------------------------------------
+e5_5:
+  cot_prompt_suffix: "Let's think step by step."
+  benchmarks:
+    - MathVista
+    - MMMU
+  perturbation_trials: 3
+
+# ---------------------------------------------------------------------------
+# Generation defaults
+# ---------------------------------------------------------------------------
+generation:
+  max_new_tokens: 2048
+  temperature: 0.0
+  do_sample: false
+
+seed: 42
+output_dir: "outputs"
+
+wandb:
+  project: "mmrm-stage5"
+  enabled: false

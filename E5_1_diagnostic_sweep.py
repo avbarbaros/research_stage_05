@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""E5.1 — Diagnostic sweep.
+
+Evaluate the Stage 4 RL model and its SFT baseline on perception and
+reasoning benchmarks (BLINK, MMVP, optionally MathVerse and EMMA).
+
+Two evaluation paths:
+  Path A — VLMEvalKit harness in isolated venv (requires merged models)
+  Path B — Custom inference + scoring (fallback)
+
+Usage:
+    # Default: BLINK + MMVP via VLMEvalKit
+    python E5_1_diagnostic_sweep.py --config config.yaml
+
+    # Include secondary benchmarks (MathVerse, EMMA)
+    python E5_1_diagnostic_sweep.py --config config.yaml --include-secondary
+
+    # Force custom inference (skip VLMEvalKit)
+    python E5_1_diagnostic_sweep.py --config config.yaml --custom-only
+
+    # Single model only
+    python E5_1_diagnostic_sweep.py --config config.yaml --models rl_grpo
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+from pathlib import Path
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s — %(message)s",
+)
+log = logging.getLogger("E5.1")
+
+
+def main(argv: list[str] | None = None) -> None:
+    from common.config import load_config, get
+
+    def extra_args(parser):
+        parser.add_argument("--include-secondary", action="store_true",
+                            help="Include MathVerse and EMMA benchmarks")
+        parser.add_argument("--custom-only", action="store_true",
+                            help="Force custom inference path (skip VLMEvalKit)")
+        parser.add_argument("--models", nargs="*", default=None,
+                            help="Model keys to evaluate (default: all in config)")
+
+    cfg, args = load_config(argv, extra_args_fn=extra_args)
+
+    output_dir = Path(get(cfg, "output_dir", "outputs")) / "e5_1"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # --- Determine benchmarks ---
+    benchmarks = list(get(cfg, "e5_1.benchmarks.primary", ["BLINK", "MMVP"]))
+    if args.include_secondary:
+        benchmarks += get(cfg, "e5_1.benchmarks.secondary", [])
+    log.info("Benchmarks: %s", benchmarks)
+
+    # --- Determine models ---
+    model_keys = args.models or get(cfg, "e5_1.models", ["sft_baseline", "rl_grpo"])
+    log.info("Models: %s", model_keys)
+
+    # --- Choose evaluation path ---
+    all_results: dict[str, dict[str, dict]] = {}
+
+    if not args.custom_only:
+        all_results = _run_vlmevalkit_path(cfg, model_keys, benchmarks, output_dir)
+
+    if not all_results:
+        log.info("Falling back to custom inference path")
+        all_results = _run_custom_path(cfg, model_keys, benchmarks, output_dir)
+
+    # --- Capability profile ---
+    from common.analysis import (
+        build_capability_profile,
+        print_capability_table,
+        plot_capability_comparison,
+        save_results,
+    )
+
+    save_results(all_results, output_dir / "results.json")
+
+    rows = build_capability_profile(all_results)
+    table = print_capability_table(rows)
+
+    # Save table as CSV
+    if rows:
+        import pandas as pd
+        df = pd.DataFrame(rows)
+        df.to_csv(output_dir / "capability_profile.csv", index=False)
+        log.info("Capability profile saved to %s", output_dir / "capability_profile.csv")
+
+    # Plot
+    plot_capability_comparison(rows, output_dir / "capability_comparison.png")
+
+    log.info("E5.1 complete. Results in %s", output_dir)
+
+
+# ---------------------------------------------------------------------------
+# Path A — VLMEvalKit
+# ---------------------------------------------------------------------------
+
+def _run_vlmevalkit_path(
+    cfg: dict, model_keys: list[str], benchmarks: list[str], output_dir: Path,
+) -> dict[str, dict[str, dict]]:
+    """Run evaluation via VLMEvalKit subprocess."""
+    from common.config import get
+    from common.vlmevalkit_runner import VLMEvalKitRunner
+
+    runner = VLMEvalKitRunner(
+        repo_dir=get(cfg, "vlmevalkit.repo_dir", ""),
+        venv=get(cfg, "vlmevalkit.venv", ""),
+        work_dir=get(cfg, "vlmevalkit.work_dir", "outputs/vlmevalkit"),
+        model_name=get(cfg, "vlmevalkit.model_name", "Qwen2_5_VL_7B_Instruct"),
+    )
+
+    if not runner.available:
+        log.warning("VLMEvalKit not available — will fall back to custom path")
+        return {}
+
+    all_results = {}
+    merged_paths = get(cfg, "merged_models", {})
+
+    for model_key in model_keys:
+        model_path = merged_paths.get(model_key)
+        if not model_path or not Path(model_path).exists():
+            log.error("Merged model not found for %s at %s. Run merge_adapters.py first.",
+                      model_key, model_path)
+            continue
+
+        log.info("=" * 60)
+        log.info("Evaluating %s via VLMEvalKit", model_key)
+        log.info("=" * 60)
+
+        try:
+            results = runner.run(
+                model_path=model_path,
+                benchmarks=benchmarks,
+                model_label=model_key,
+            )
+            all_results[model_key] = results
+        except Exception as e:
+            log.error("VLMEvalKit failed for %s: %s", model_key, e)
+            continue
+
+    return all_results
+
+
+# ---------------------------------------------------------------------------
+# Path B — Custom inference
+# ---------------------------------------------------------------------------
+
+def _run_custom_path(
+    cfg: dict, model_keys: list[str], benchmarks: list[str], output_dir: Path,
+) -> dict[str, dict[str, dict]]:
+    """Run evaluation via custom inference + scoring."""
+    from common.config import get
+    from common.model_utils import load_model
+    from common.dataset_loaders import load_benchmark, LOADERS
+    from common.batched_generate import batched_generate, default_message_fn
+    from common.scoring_logic import compute_accuracy
+
+    all_results = {}
+
+    for model_key in model_keys:
+        log.info("=" * 60)
+        log.info("Evaluating %s via custom inference", model_key)
+        log.info("=" * 60)
+
+        # Load model
+        adapter_path = get(cfg, f"adapters.{model_key}.path")
+        model, processor = load_model(
+            base_model=get(cfg, "model.base"),
+            adapter_path=adapter_path,
+            dtype=get(cfg, "model.dtype", "bfloat16"),
+            max_pixels=get(cfg, "model.max_pixels", 1_003_520),
+            attn_implementation=get(cfg, "model.attn_implementation", "sdpa"),
+        )
+
+        model_results = {}
+
+        for benchmark in benchmarks:
+            if benchmark not in LOADERS:
+                log.warning("No custom loader for %s — skipping (use VLMEvalKit)", benchmark)
+                continue
+
+            log.info("Running %s on %s", model_key, benchmark)
+            items_raw = load_benchmark(benchmark)
+            items = [
+                {
+                    "id": item.id,
+                    "question": item.question,
+                    "image": item.image,
+                    "answer": item.answer,
+                    "question_type": item.metadata.get("question_type", "multiple_choice"),
+                    "category": item.metadata.get("category", ""),
+                }
+                for item in items_raw
+            ]
+
+            results_path = output_dir / f"{model_key}_{benchmark}_predictions.jsonl"
+            predictions = batched_generate(
+                model=model,
+                processor=processor,
+                items=items,
+                output_path=results_path,
+                message_fn=default_message_fn,
+                max_new_tokens=get(cfg, "generation.max_new_tokens", 2048),
+                temperature=get(cfg, "generation.temperature", 0.0),
+                do_sample=get(cfg, "generation.do_sample", False),
+            )
+
+            scores = compute_accuracy(predictions)
+            model_results[benchmark] = {"Overall": scores["accuracy"], **scores}
+            log.info("  %s accuracy: %.1f%% (%d/%d)",
+                     benchmark, scores["accuracy"], scores["correct"], scores["total"])
+
+        all_results[model_key] = model_results
+
+        # Free GPU memory before loading next model
+        del model, processor
+        import gc, torch
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    return all_results
+
+
+if __name__ == "__main__":
+    main()
