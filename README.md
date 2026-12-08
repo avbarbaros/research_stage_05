@@ -25,9 +25,9 @@ Establish empirically whether VLM failures on reasoning benchmarks are
 
 ```bash
 # 1. Install dependencies
-pip install -e .
+pip install -r requirements.txt
 
-# 2. Set up VLMEvalKit (Colab only, one-time)
+# 2. Set up lmms-eval in its own venv (Colab only, one-time)
 bash scripts/setup_harness.sh
 
 # 3. Merge LoRA adapters into base model (one-time)

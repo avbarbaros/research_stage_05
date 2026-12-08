@@ -1,0 +1,16 @@
+# Main environment (merge_adapters.py, E5.1 custom path, E5.2–E5.5).
+# lmms-eval lives in its own venv: see scripts/setup_harness.sh.
+torch>=2.2.0
+transformers>=4.47.0
+peft>=0.11.0
+accelerate>=0.30.0
+datasets>=2.20.0
+huggingface_hub
+qwen-vl-utils
+pyyaml>=6.0
+Pillow
+numpy
+scipy
+pandas
+matplotlib
+tqdm
