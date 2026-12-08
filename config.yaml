@@ -24,7 +24,7 @@ lmms_eval:
   venv: "/content/MMRM/venvs/lmms_eval"
   work_dir: "outputs/lmms_eval"
   model_type: "qwen2_5_vl"
-  timeout_s: 7200  # per model; BLINK val + MMVP is ~2.2k items
+  timeout_s: null  # per-model limit in seconds; null = none (BLINK+MMVP ≈ 6h on L4)
 
 # ---------------------------------------------------------------------------
 # E5.1 — Diagnostic sweep

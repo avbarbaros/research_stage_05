@@ -23,7 +23,7 @@ class LmmsEvalRunner:
         venv: str,
         work_dir: str,
         model_type: str = "qwen2_5_vl",
-        timeout: int = 7200,
+        timeout: int | None = None,
     ):
         self.venv = Path(venv)
         self.work_dir = Path(work_dir)
@@ -101,11 +101,12 @@ class LmmsEvalRunner:
 
     @staticmethod
     def _run_streaming(
-        cmd: list[str], env: dict, log_path: Path, timeout: int,
+        cmd: list[str], env: dict, log_path: Path, timeout: int | None,
     ) -> tuple[int | None, str]:
         """Run cmd, echoing raw output live (keeps tqdm's \\r redraws) and to log_path.
 
         Returns (returncode or None on timeout, last ~20k chars of output).
+        A falsy timeout means no limit.
         """
         import sys
         import threading
@@ -117,8 +118,9 @@ class LmmsEvalRunner:
             timed_out.set()
             proc.kill()
 
-        timer = threading.Timer(timeout, kill)
-        timer.start()
+        timer = threading.Timer(timeout, kill) if timeout else None
+        if timer:
+            timer.start()
         tail = ""
         try:
             with open(log_path, "wb") as logf:
@@ -129,7 +131,8 @@ class LmmsEvalRunner:
                     tail = (tail + chunk.decode("utf-8", errors="replace"))[-20000:]
             proc.wait()
         finally:
-            timer.cancel()
+            if timer:
+                timer.cancel()
 
         return (None if timed_out.is_set() else proc.returncode), tail
 

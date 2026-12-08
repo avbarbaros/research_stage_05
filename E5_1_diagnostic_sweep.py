@@ -121,7 +121,7 @@ def _run_harness_path(
         venv=get(cfg, "lmms_eval.venv", ""),
         work_dir=get(cfg, "lmms_eval.work_dir", "outputs/lmms_eval"),
         model_type=get(cfg, "lmms_eval.model_type", "qwen2_5_vl"),
-        timeout=get(cfg, "lmms_eval.timeout_s", 7200),
+        timeout=get(cfg, "lmms_eval.timeout_s", None),
     )
 
     if not runner.available:
