@@ -23,10 +23,12 @@ class LmmsEvalRunner:
         venv: str,
         work_dir: str,
         model_type: str = "qwen2_5_vl",
+        timeout: int = 7200,
     ):
         self.venv = Path(venv)
         self.work_dir = Path(work_dir)
         self.model_type = model_type
+        self.timeout = timeout
 
     @property
     def python(self) -> str:
@@ -81,34 +83,55 @@ class LmmsEvalRunner:
 
         env = os.environ.copy()
         env["CUDA_VISIBLE_DEVICES"] = env.get("CUDA_VISIBLE_DEVICES", "0")
+        env["PYTHONUNBUFFERED"] = "1"
 
-        try:
-            result = subprocess.run(
-                cmd,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=7200,
-            )
-            combined = result.stdout + result.stderr
-            if result.returncode != 0 or "Error during evaluation" in combined:
-                log.error(
-                    "lmms-eval failed (rc=%d):\nSTDOUT:\n%s\nSTDERR:\n%s",
-                    result.returncode,
-                    result.stdout[-3000:],
-                    result.stderr[-3000:],
-                )
-                raise RuntimeError(
-                    f"lmms-eval exited with code {result.returncode}"
-                    if result.returncode != 0
-                    else "lmms-eval reported an error (see log above)"
-                )
-            log.info("lmms-eval completed successfully")
-        except subprocess.TimeoutExpired:
-            log.error("lmms-eval timed out after 2 hours")
-            raise
+        log_path = output_dir / "lmms_eval.log"
+        log.info("Streaming lmms-eval output (also saved to %s)", log_path)
+
+        returncode, tail = self._run_streaming(cmd, env, log_path, self.timeout)
+
+        if returncode is None:
+            raise RuntimeError(f"lmms-eval timed out after {self.timeout}s (see {log_path})")
+        # lmms-eval catches its own exceptions and can still exit 0
+        if returncode != 0 or "Error during evaluation" in tail:
+            raise RuntimeError(f"lmms-eval failed (rc={returncode}); full output in {log_path}")
+        log.info("lmms-eval completed successfully")
 
         return self._parse_results(output_dir, benchmarks)
+
+    @staticmethod
+    def _run_streaming(
+        cmd: list[str], env: dict, log_path: Path, timeout: int,
+    ) -> tuple[int | None, str]:
+        """Run cmd, echoing raw output live (keeps tqdm's \\r redraws) and to log_path.
+
+        Returns (returncode or None on timeout, last ~20k chars of output).
+        """
+        import sys
+        import threading
+
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        timed_out = threading.Event()
+
+        def kill():
+            timed_out.set()
+            proc.kill()
+
+        timer = threading.Timer(timeout, kill)
+        timer.start()
+        tail = ""
+        try:
+            with open(log_path, "wb") as logf:
+                while chunk := proc.stdout.read1(4096):
+                    sys.stdout.buffer.write(chunk)
+                    sys.stdout.flush()
+                    logf.write(chunk)
+                    tail = (tail + chunk.decode("utf-8", errors="replace"))[-20000:]
+            proc.wait()
+        finally:
+            timer.cancel()
+
+        return (None if timed_out.is_set() else proc.returncode), tail
 
     def _parse_results(
         self, output_dir: Path, benchmarks: list[str],
