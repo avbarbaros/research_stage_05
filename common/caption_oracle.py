@@ -80,8 +80,10 @@ def generate_captions(
                 results.append(item)
                 continue
 
+            from common.batched_generate import image_parts
+
             messages = [{"role": "user", "content": [
-                {"type": "image", "image": item["image"]},
+                *image_parts(item["image"]),
                 {"type": "text", "text": CAPTION_PROMPT},
             ]}]
 

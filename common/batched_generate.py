@@ -23,11 +23,17 @@ log = logging.getLogger(__name__)
 # Message constructors
 # ---------------------------------------------------------------------------
 
+def image_parts(image) -> list[dict]:
+    """Message content parts for a single image, a list of images, or None."""
+    if image is None:
+        return []
+    images = image if isinstance(image, (list, tuple)) else [image]
+    return [{"type": "image", "image": img} for img in images if img is not None]
+
+
 def default_message_fn(item: dict) -> list[dict]:
-    """Standard multimodal message: image + question."""
-    content = []
-    if item.get("image") is not None:
-        content.append({"type": "image", "image": item["image"]})
+    """Standard multimodal message: image(s) + question."""
+    content = image_parts(item.get("image"))
     content.append({"type": "text", "text": item["question"]})
     return [{"role": "user", "content": content}]
 
@@ -46,9 +52,7 @@ def oracle_message_fn(item: dict) -> list[dict]:
 
 def cot_message_fn(item: dict, suffix: str = "Let's think step by step.") -> list[dict]:
     """CoT-prompted message (for E5.5)."""
-    content = []
-    if item.get("image") is not None:
-        content.append({"type": "image", "image": item["image"]})
+    content = image_parts(item.get("image"))
     content.append({"type": "text", "text": f"{item['question']}\n\n{suffix}"})
     return [{"role": "user", "content": content}]
 

@@ -224,6 +224,11 @@ def _run_custom_path(
             log.info("  %s accuracy: %.1f%% (%d/%d)",
                      benchmark, scores["accuracy"], scores["correct"], scores["total"])
 
+            if benchmark == "MMVP":
+                pair_acc = _mmvp_pair_accuracy(predictions)
+                model_results[benchmark]["pair_accuracy"] = pair_acc
+                log.info("  MMVP pair accuracy: %.1f%%", pair_acc)
+
         all_results[model_key] = model_results
 
         # Free GPU memory before loading next model
@@ -234,6 +239,17 @@ def _run_custom_path(
             torch.cuda.empty_cache()
 
     return all_results
+
+
+def _mmvp_pair_accuracy(predictions: list[dict]) -> float:
+    """MMVP's official metric: a pair (questions 1&2, 3&4, ...) counts only if both are correct."""
+    pairs: dict[int, list[bool]] = {}
+    for p in predictions:
+        pairs.setdefault((int(p["id"]) - 1) // 2, []).append(bool(p.get("is_correct")))
+    complete = [v for v in pairs.values() if len(v) == 2]
+    if not complete:
+        return 0.0
+    return round(100 * sum(all(v) for v in complete) / len(complete), 2)
 
 
 if __name__ == "__main__":

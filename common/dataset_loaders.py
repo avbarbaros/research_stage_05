@@ -104,60 +104,86 @@ def load_mathvista(split: str = "testmini", max_items: int | None = None) -> lis
     return items
 
 
-def load_blink(split: str = "val", max_items: int | None = None) -> list[BenchmarkItem]:
-    """Load BLINK benchmark from HuggingFace."""
+MC_INSTRUCTION = "Answer with the option's letter from the given choices directly."
+
+BLINK_SUBTASKS = [
+    "Art_Style", "Counting", "Forensic_Detection", "Functional_Correspondence",
+    "IQ_Test", "Jigsaw", "Multi-view_Reasoning", "Object_Localization",
+    "Relative_Depth", "Relative_Reflectance", "Semantic_Correspondence",
+    "Spatial_Relation", "Visual_Correspondence", "Visual_Similarity",
+]
+
+
+def load_blink(
+    split: str = "val",
+    max_items: int | None = None,
+    subtasks: list[str] | None = None,
+) -> list[BenchmarkItem]:
+    """Load BLINK (all 14 subtask configs). Items may carry up to 4 images.
+
+    The test split has hidden answers, so only "val" is scoreable.
+    `max_items` caps items per subtask.
+    """
     from datasets import load_dataset
 
-    ds = load_dataset("BLINK-Benchmark/BLINK", split=split)
     items = []
-
-    for i, row in enumerate(ds):
-        if max_items and i >= max_items:
-            break
-
-        options = row.get("choices", []) or []
-        if isinstance(options, str):
-            import json
-            try:
-                options = json.loads(options)
-            except json.JSONDecodeError:
-                options = []
-
-        items.append(BenchmarkItem(
-            id=row.get("id", str(i)),
-            question=row.get("question", ""),
-            image=row.get("image"),
-            answer=str(row.get("answer", "")),
-            options=options,
-            metadata={
-                "category": row.get("category", ""),
-                "sub_category": row.get("sub_category", ""),
-            },
-        ))
+    for subtask in subtasks or BLINK_SUBTASKS:
+        ds = load_dataset("BLINK-Benchmark/BLINK", subtask, split=split)
+        for i, row in enumerate(ds):
+            if max_items and i >= max_items:
+                break
+            images = [row[f"image_{k}"] for k in range(1, 5) if row.get(f"image_{k}") is not None]
+            items.append(BenchmarkItem(
+                id=row["idx"],
+                question=f"{row['prompt']}\n{MC_INSTRUCTION}",
+                image=images,
+                answer=row["answer"],  # e.g. "(D)"
+                options=list(row["choices"]),
+                metadata={"category": subtask, "question_type": "multiple_choice"},
+            ))
 
     log.info("Loaded %d BLINK items (split=%s)", len(items), split)
     return items
 
 
 def load_mmvp(max_items: int | None = None) -> list[BenchmarkItem]:
-    """Load MMVP benchmark from HuggingFace."""
-    from datasets import load_dataset
+    """Load MMVP (300 questions = 150 image pairs) from the raw HF repo files.
 
-    ds = load_dataset("MMVP/MMVP", split="test")
+    The repo is not a structured dataset: questions live in Questions.csv and
+    images in "MMVP Images/{Index}.jpg". Options/answers use (a)/(b); they are
+    upper-cased so scoring matches the A–H letter extractor.
+    """
+    import csv
+    import re
+
+    from huggingface_hub import snapshot_download
+    from PIL import Image
+
+    root = Path(snapshot_download(
+        "MMVP/MMVP", repo_type="dataset",
+        allow_patterns=["Questions.csv", "MMVP Images/*"],
+    ))
+
+    def upper_letters(s: str) -> str:
+        return re.sub(r"\(([a-h])\)", lambda m: f"({m.group(1).upper()})", s)
+
     items = []
-
-    for i, row in enumerate(ds):
-        if max_items and i >= max_items:
-            break
-
-        items.append(BenchmarkItem(
-            id=str(row.get("id", i)),
-            question=row.get("question", ""),
-            image=row.get("image"),
-            answer=str(row.get("answer", "")),
-            options=row.get("choices", []) or [],
-            metadata={"category": row.get("category", "")},
-        ))
+    with open(root / "Questions.csv", newline="", encoding="utf-8") as f:
+        for i, row in enumerate(csv.DictReader(f)):
+            if max_items and i >= max_items:
+                break
+            idx = int(row["Index"])
+            options = upper_letters(row["Options"].strip())
+            items.append(BenchmarkItem(
+                id=str(idx),
+                question=f"{row['Question'].strip()}\nOptions: {options}\n{MC_INSTRUCTION}",
+                image=Image.open(root / "MMVP Images" / f"{idx}.jpg").convert("RGB"),
+                answer=upper_letters(row["Correct Answer"].strip()),
+                options=re.findall(r"\([A-H]\)\s*([^()]+?)\s*(?=\(|$)", options),
+                # Consecutive indices (1,2), (3,4), ... form a pair
+                metadata={"category": "MMVP", "question_type": "multiple_choice",
+                          "pair_id": (idx - 1) // 2},
+            ))
 
     log.info("Loaded %d MMVP items", len(items))
     return items

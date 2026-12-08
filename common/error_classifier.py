@@ -74,9 +74,9 @@ def classify_error(
     )
 
     # Build message with original image for the judge to see
-    content = []
-    if item.get("image") is not None:
-        content.append({"type": "image", "image": item["image"]})
+    from common.batched_generate import image_parts
+
+    content = image_parts(item.get("image"))
     content.append({"type": "text", "text": prompt})
     messages = [{"role": "user", "content": content}]
 
