@@ -73,6 +73,20 @@ Five of six answers are correct, yet all six were scored wrong. Over the full be
 lmms-eval reported 0.45% (SFT) and 1.13% (RL) on BLINK, far below chance (25–50% depending on the
 sub-task). That number measures parser failure, not model ability.
 
+The MMVP parser fails differently: it does not return an empty answer but picks up a letter-like
+token from the reasoning text, apparently the first standalone "A", which is often an article
+("A round flame…"). Its scores look plausible, but individual items are scored at random. In the
+smoke test (RL model, first five MMVP items):
+
+| Item | Model's `<CONCLUSION>` | Target | lmms-eval parsed | Our extraction |
+|---|---|---|---|---|
+| mmvp 3 | B | B | A (wrong) | B (correct) |
+| mmvp 4 | B | A | A (correct) | B (wrong) |
+
+The totals happen to agree (60% each), but the per-item verdicts differ and lmms-eval's pair
+accuracy is 0% against our 50%. lmms-eval's unmodified MMVP scores are therefore also unusable
+for the fine-tuned models, even where they look reasonable.
+
 ### 4.2 Extractor
 
 Implemented in `common/scoring_logic.py:extract_choice_letter` and applied by
@@ -109,10 +123,10 @@ We pass `--gen_kwargs max_new_tokens=1024` (`lmms_eval.gen_kwargs` in `config.ya
 models, which matches BLINK's own default of 1024. The base model is still run with this limit,
 so the comparison stays fair. Greedy decoding and the task's stop sequences are not changed.
 
-**To verify:** after the MMVP re-run, check that the `configs.mmvp.generation_kwargs` block in the
-lmms-eval results JSON shows `max_new_tokens: 1024` with `temperature: 0.0` and
-`do_sample: false`. It has not yet been confirmed whether this lmms-eval version merges
-`--gen_kwargs` into the task defaults or replaces them.
+**Verified in the smoke test (2026-12-09):** the applied `configs.mmvp.generation_kwargs` were
+`max_new_tokens: 1024`, `temperature: 0.0`, `do_sample: false`, `until: ["\n\n"]`, so lmms-eval
+merges `--gen_kwargs` into the task defaults. BLINK's settings are unchanged, since its default
+is already 1024.
 
 ## 6. Metrics and statistics
 
@@ -134,6 +148,8 @@ The stock lmms-eval score is kept alongside each re-scored result as `lmms_eval_
   lmms-eval's parser handles. Our score and `lmms_eval_official` for `base` should therefore agree
   closely. Record the difference per benchmark. A large gap means the extractor or the
   re-implemented metric differs from lmms-eval and must be investigated before using any numbers.
+  *Smoke test (5 items per task):* exact agreement on BLINK (58.57 vs 58.57), MMVP accuracy
+  (60.0 vs 60.0) and MMVP pair accuracy (50.0 vs 50.0). Repeat on the full run.
 - [ ] **Manual audit.** Read about 50 randomly sampled responses per fine-tuned model per benchmark
   and confirm the extracted letter matches the model's intended answer. Record the error rate.
   Watch for the last-resort rule matching a word ("A dog…" → `A`).
@@ -193,8 +209,9 @@ BLINK requires a Hugging Face token (`export HF_TOKEN=…`). A full BLINK + MMVP
 
 > We evaluate all models with lmms-eval on BLINK (val) and MMVP, using its default prompts and
 > greedy decoding. The fine-tuned models answer in the LLaVA-CoT format and do not follow the
-> instruction to output a single option letter, so lmms-eval's default parsers fail on them
-> (<2% accuracy). We therefore extract the answer letter from the `<CONCLUSION>` span, falling back
+> instruction to output a single option letter, so lmms-eval's default parsers mis-score them:
+> the BLINK parser finds no answer (<2% accuracy) and the MMVP parser reads stray letters from the
+> reasoning text. We therefore extract the answer letter from the `<CONCLUSION>` span, falling back
 > to the full response, and apply the same extractor to every model. On the base model, which
 > answers with bare letters, our scores agree with lmms-eval's to within X pp. We raise MMVP's
 > generation limit from 16 to 1024 tokens for all models so that reasoning responses are not

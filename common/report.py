@@ -64,8 +64,9 @@ def write_e5_1_report(
         "## Answer-format compliance",
         "",
         "*Unparsed* is the share of responses with no answer letter found (counted as wrong). "
-        "*lmms-eval official* is the harness's own score. Its parser expects a bare letter, so "
-        "it understates models that answer in the LLaVA-CoT tag format.",
+        "*lmms-eval official* is the harness's own score. Its parsers expect a bare letter, so "
+        "they mis-score models that answer in the LLaVA-CoT tag format: BLINK's finds no answer, "
+        "and MMVP's picks up stray letters from the reasoning text.",
         "",
         _compliance_table(results, models, benchmarks),
         "",
