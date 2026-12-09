@@ -1,0 +1,13 @@
+group: mathverse_nojudge
+task:
+  - mathverse_nojudge_text_dominant
+  - mathverse_nojudge_text_lite
+  - mathverse_nojudge_vision_intensive
+  - mathverse_nojudge_vision_dominant
+  - mathverse_nojudge_vision_only
+aggregate_metric_list:
+  - metric: mathverse_rule_acc
+    aggregation: mean
+    weight_by_size: true
+metadata:
+  version: 0.0

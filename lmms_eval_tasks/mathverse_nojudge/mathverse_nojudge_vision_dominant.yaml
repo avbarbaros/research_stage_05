@@ -1,0 +1,3 @@
+task: "mathverse_nojudge_vision_dominant"
+test_split: vision_dominant
+include: _default_template_yaml

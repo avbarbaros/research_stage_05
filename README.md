@@ -15,7 +15,7 @@ Establish empirically whether VLM failures on reasoning benchmarks are
 
 | Exp | Name | What it produces |
 |-----|------|------------------|
-| E5.1 | Diagnostic sweep | Capability profile on BLINK, MMVP, [MathVerse, EMMA] |
+| E5.1 | Diagnostic sweep | Capability profile on BLINK, MMVP, [MathVerse] |
 | E5.2 | Perception vs reasoning | % split of errors into perception / reasoning / ambiguous |
 | E5.3 | Oracle perception | Accuracy gap: image vs text-description (= bottleneck size) |
 | E5.4 | Shortcut audit | Fraction of items answerable without the image |
@@ -53,7 +53,8 @@ python E5_1_diagnostic_sweep.py --set e5_1.benchmarks.primary='["BLINK"]'
 ```
 
 E5.1 benchmarks are split into **primary** (BLINK, MMVP — always run) and
-**secondary** (MathVerse variants, EMMA — opt-in with `--include-secondary`).
+**secondary** (MathVerse testmini, 5 versions, scored by rules without a GPT judge — opt-in with
+`--include-secondary`; see `docs/e5_1_evaluation_protocol.md`).
 
 ## Evaluation Paths
 

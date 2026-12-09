@@ -1,0 +1,24 @@
+# Judge-free MathVerse testmini. Same dataset, prompt (query_wo, 0-shot) and image
+# handling as lmms-eval's stock mathverse_testmini_* tasks; scoring is rule-based
+# (common/mathverse_scoring.py) instead of a GPT-4o judge. See docs/e5_1_evaluation_protocol.md.
+dataset_path: CaraJ/MathVerse-lmmseval
+dataset_name: testmini_version_split
+output_type: generate_until
+doc_to_visual: !function utils.mathverse_doc_to_visual
+doc_to_text: !function utils.mathverse_doc_to_text
+doc_to_target: "answer"
+generation_kwargs:
+  until:
+    - "ASSISTANT:"
+  max_new_tokens: 1024
+  temperature: 0
+  top_p: 1.0
+  num_beams: 1
+  do_sample: false
+process_results: !function utils.mathverse_process_results
+metric_list:
+  - metric: mathverse_rule_acc
+    aggregation: !function utils.mathverse_aggregate
+    higher_is_better: true
+metadata:
+  version: 0.0

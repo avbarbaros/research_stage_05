@@ -12,8 +12,12 @@ Usage:
     # Default: BLINK + MMVP via lmms-eval
     python E5_1_diagnostic_sweep.py --config config.yaml
 
-    # Include secondary benchmarks (MathVerse, EMMA)
+    # Include secondary benchmarks (MathVerse, judge-free)
     python E5_1_diagnostic_sweep.py --config config.yaml --include-secondary
+
+    # MathVerse in chunks (one Colab session each); results merge across runs
+    python E5_1_diagnostic_sweep.py --config config.yaml --models rl_grpo \
+        --benchmarks MathVerse --subtasks text_dominant text_lite
 
     # Force custom inference (skip lmms-eval)
     python E5_1_diagnostic_sweep.py --config config.yaml --custom-only
@@ -41,13 +45,17 @@ def main(argv: list[str] | None = None) -> None:
 
     def extra_args(parser):
         parser.add_argument("--include-secondary", action="store_true",
-                            help="Include MathVerse and EMMA benchmarks")
+                            help="Include secondary benchmarks (MathVerse)")
         parser.add_argument("--custom-only", action="store_true",
                             help="Force custom inference path (skip lmms-eval)")
         parser.add_argument("--models", nargs="*", default=None,
                             help="Model keys to evaluate (default: all in config)")
         parser.add_argument("--benchmarks", nargs="*", default=None,
                             help="Override benchmark list (e.g. --benchmarks MMVP)")
+        parser.add_argument("--subtasks", nargs="*", default=None,
+                            help="Run only these sub-tasks of each benchmark, e.g. MathVerse "
+                                 "versions text_lite vision_only; earlier runs of the other "
+                                 "sub-tasks are still included in the scores")
         parser.add_argument("--rescore-only", action="store_true",
                             help="Re-score existing lmms-eval sample logs; run no inference")
         parser.add_argument("--report-only", action="store_true",
@@ -91,7 +99,8 @@ def main(argv: list[str] | None = None) -> None:
             log.error("No lmms-eval sample logs found to re-score")
             sys.exit(1)
     elif not args.custom_only:
-        all_results = _run_harness_path(cfg, model_keys, benchmarks, output_dir, limit=args.smoke)
+        all_results = _run_harness_path(cfg, model_keys, benchmarks, output_dir,
+                                        limit=args.smoke, subtasks=args.subtasks)
 
     # Fallback: if no model produced any benchmark scores, use custom inference
     has_scores = any(
@@ -106,6 +115,7 @@ def main(argv: list[str] | None = None) -> None:
         all_results = _run_custom_path(cfg, model_keys, benchmarks, output_dir, limit=args.smoke)
 
     _save_per_model(all_results, output_dir / "per_model")
+    _write_mathverse_audits(cfg, all_results, output_dir)
 
     if args.smoke and not args.custom_only:
         runner = _make_runner(cfg)
@@ -130,6 +140,20 @@ def _save_per_model(all_results: dict[str, dict[str, dict]], per_model_dir: Path
             saved["results"][bench] = scores
         path.write_text(json.dumps(saved, indent=2))
         log.info("Saved %s results to %s", model_key, path)
+
+
+def _write_mathverse_audits(cfg: dict, all_results: dict[str, dict[str, dict]],
+                            output_dir: Path) -> None:
+    """mathverse_audit_{model}.csv: every item's answer, extraction and verdict, for
+    manually checking the rule-based scorer."""
+    runner = _make_runner(cfg)
+    for model_key, bench_scores in all_results.items():
+        for bench in bench_scores:
+            if runner.task_for(bench).startswith("mathverse"):
+                path = runner.write_mathverse_audit(
+                    model_key, bench, output_dir / f"mathverse_audit_{model_key}.csv")
+                if path:
+                    log.info("MathVerse audit sheet: %s", path)
 
 
 def _finalize(cfg: dict, output_dir: Path) -> None:
@@ -186,11 +210,16 @@ def _make_runner(cfg: dict):
     from common.config import get
     from common.lmms_eval_runner import LmmsEvalRunner
 
+    include_path = get(cfg, "lmms_eval.include_path", None)
+    if include_path and not Path(include_path).is_absolute():
+        include_path = str(Path(__file__).resolve().parent / include_path)
     return LmmsEvalRunner(
         venv=get(cfg, "lmms_eval.venv", ""),
         work_dir=get(cfg, "lmms_eval.work_dir", "outputs/lmms_eval"),
         model_type=get(cfg, "lmms_eval.model_type", "qwen2_5_vl"),
         timeout=get(cfg, "lmms_eval.timeout_s", None),
+        include_path=include_path,
+        task_map=get(cfg, "lmms_eval.task_map", None),
     )
 
 
@@ -207,7 +236,7 @@ def _rescore_harness_outputs(
 
 def _run_harness_path(
     cfg: dict, model_keys: list[str], benchmarks: list[str], output_dir: Path,
-    limit: int | None = None,
+    limit: int | None = None, subtasks: list[str] | None = None,
 ) -> dict[str, dict[str, dict]]:
     """Run evaluation via lmms-eval subprocess."""
     from common.config import get
@@ -240,6 +269,7 @@ def _run_harness_path(
                 model_label=model_key,
                 gen_kwargs=get(cfg, "lmms_eval.gen_kwargs", None),
                 limit=limit,
+                subtasks=subtasks,
             )
             all_results[model_key] = results
         except Exception as e:
@@ -285,7 +315,7 @@ def _run_custom_path(
 
         for benchmark in benchmarks:
             if benchmark not in LOADERS:
-                log.warning("No custom loader for %s — skipping (use VLMEvalKit)", benchmark)
+                log.warning("No custom loader for %s — skipping (lmms-eval only)", benchmark)
                 continue
 
             log.info("Running %s on %s", model_key, benchmark)

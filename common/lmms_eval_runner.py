@@ -25,11 +25,19 @@ class LmmsEvalRunner:
         work_dir: str,
         model_type: str = "qwen2_5_vl",
         timeout: int | None = None,
+        include_path: str | None = None,
+        task_map: dict[str, str] | None = None,
     ):
         self.venv = Path(venv)
         self.work_dir = Path(work_dir)
         self.model_type = model_type
         self.timeout = timeout
+        self.include_path = include_path
+        # Benchmark → lmms-eval task/group name; default is the lowercased benchmark
+        self.task_map = {k.lower(): v for k, v in (task_map or {}).items()}
+
+    def task_for(self, benchmark: str) -> str:
+        return self.task_map.get(benchmark.lower(), benchmark.lower())
 
     @property
     def python(self) -> str:
@@ -48,7 +56,10 @@ class LmmsEvalRunner:
         extra_model_args: dict[str, str] | None = None,
         gen_kwargs: dict[str, Any] | None = None,
         limit: int | None = None,
+        subtasks: list[str] | None = None,
     ) -> dict[str, dict]:
+        """subtasks restricts each benchmark to {task}_{subtask} (e.g. MathVerse
+        text_lite → mathverse_nojudge_text_lite), for splitting long runs."""
         if not self.available:
             raise RuntimeError(
                 f"lmms-eval not available. Expected venv at {self.venv}. "
@@ -66,8 +77,11 @@ class LmmsEvalRunner:
             model_args.update(extra_model_args)
         model_args_str = ",".join(f"{k}={v}" for k, v in model_args.items())
 
-        # Task names: lmms-eval uses lowercase
-        tasks_str = ",".join(bm.lower() for bm in benchmarks)
+        tasks = []
+        for bm in benchmarks:
+            task = self.task_for(bm)
+            tasks += [f"{task}_{st}" for st in subtasks] if subtasks else [task]
+        tasks_str = ",".join(tasks)
 
         cmd = [
             self.python, "-m", "lmms_eval",
@@ -79,6 +93,8 @@ class LmmsEvalRunner:
             "--log_samples",
         ]
 
+        if self.include_path:
+            cmd.extend(["--include_path", str(Path(self.include_path).resolve())])
         if gen_kwargs:
             gk_str = ",".join(f"{k}={v}" for k, v in gen_kwargs.items())
             cmd.extend(["--gen_kwargs", gk_str])
@@ -160,16 +176,24 @@ class LmmsEvalRunner:
 
         results = {}
         for benchmark in benchmarks:
-            bm = benchmark.lower()
+            bm = self.task_for(benchmark)
             task_files = {t: p for t, p in samples.items() if t == bm or t.startswith(bm + "_")}
             if not task_files:
                 log.warning("  %s: no sample logs found in %s", benchmark, output_dir)
                 continue
 
-            scores = self._rescore(task_files, pairs=(bm == "mmvp"))
+            if bm.startswith("mathverse"):
+                scores = self._rescore_mathverse(task_files)
+            else:
+                scores = self._rescore(task_files, pairs=(bm == "mmvp"))
             off = official.get(bm)
             if off:
                 scores["lmms_eval_official"] = self._extract_scores(off)
+            else:  # no group entry (e.g. run with --subtasks): mean of the sub-task scores
+                subs = [self._extract_scores(official[t])["Overall"] for t in task_files
+                        if t in official and official[t]]
+                if subs:
+                    scores["lmms_eval_official"] = {"Overall": round(sum(subs) / len(subs), 2)}
             results[benchmark] = scores
             log.info("  %s: %.1f%% (%d/%d, unparsed %.1f%%)%s", benchmark, scores["Overall"],
                      scores["correct"], scores["total"], scores["unparsed_rate"],
@@ -185,7 +209,7 @@ class LmmsEvalRunner:
         output_dir = self.work_dir.resolve() / model_label
         samples = self._latest_samples(output_dir)
         for benchmark in benchmarks:
-            bm = benchmark.lower()
+            bm = self.task_for(benchmark)
             tasks = sorted(t for t in samples if t == bm or t.startswith(bm + "_"))
             shown = 0
             for task in tasks:
@@ -196,12 +220,19 @@ class LmmsEvalRunner:
                         s = json.loads(line)
                         resp = s["filtered_resps"]
                         resp = resp[0] if isinstance(resp, list) else resp
-                        pred = extract_choice_letter(resp) or "∅"
-                        target = re.sub(r"[^A-H]", "", str(s["target"]).upper())[:1]
+                        mv = s.get("mathverse_rule_acc")
+                        if isinstance(mv, dict):
+                            pred, target = mv["pred"] or "∅", str(mv["answer"])
+                            ok = mv["correct"]
+                        else:
+                            pred = extract_choice_letter(resp) or "∅"
+                            target = re.sub(r"[^A-H]", "", str(s["target"]).upper())[:1]
+                            ok = pred == target
+                        pred = pred if len(pred) <= 60 else pred[:60] + "…"
                         tail = resp.strip().replace("\n", " ")
                         tail = tail if len(tail) <= 160 else "…" + tail[-160:]
                         log.info("  [%s %s #%s] extracted=%s target=%s %s | %s", model_label, task,
-                                 s["doc_id"], pred, target, "✓" if pred == target else "✗", tail)
+                                 s["doc_id"], pred, target, "✓" if ok else "✗", tail)
                         shown += 1
                 if shown >= n:
                     break
@@ -284,6 +315,86 @@ class LmmsEvalRunner:
             scores["pair_accuracy"] = round(100 * sum(all(v) for v in full) / len(full), 2) if full else 0.0
         return scores
 
+    @staticmethod
+    def _mathverse_rows(task_files: dict[str, Path]):
+        """Yield (task, sample, stored details, response, re-scored dict) per MathVerse item.
+
+        Re-scores with the current common/mathverse_scoring.py from the fields the
+        task stored, so scorer fixes apply without re-running inference.
+        """
+        from common.mathverse_scoring import score_response
+
+        for task in sorted(task_files, key=_mathverse_order):
+            with open(task_files[task]) as f:
+                for line in f:
+                    s = json.loads(line)
+                    mv = s.get("mathverse_rule_acc")
+                    if not isinstance(mv, dict):
+                        raise ValueError(f"{task_files[task]} lacks mathverse_rule_acc details — "
+                                         "was it produced by the stock (GPT-judged) task?")
+                    resp = s["filtered_resps"]
+                    resp = resp[0] if isinstance(resp, list) else resp
+                    scored = score_response(resp, mv["answer"], mv["question_type"], mv.get("choices"))
+                    yield task, s, mv, resp, scored
+
+    @classmethod
+    def _rescore_mathverse(cls, task_files: dict[str, Path]) -> dict[str, Any]:
+        from common.stats import wilson_ci
+
+        correct = total = unparsed = 0
+        groups: dict[str, dict[str, dict[str, int]]] = {
+            "per_category": {}, "per_question_type": {}, "per_subfield": {}}
+        items: dict[str, bool] = {}
+        for task, s, mv, _resp, scored in cls._mathverse_rows(task_files):
+            ok = scored["correct"]
+            items[f"{task}:{s['doc_id']}"] = ok
+            correct += ok
+            total += 1
+            unparsed += not scored["parsed"]
+            for key, name in (("per_category", task), ("per_question_type", mv["question_type"]),
+                              ("per_subfield", mv.get("subfield") or "unknown")):
+                g = groups[key].setdefault(name, {"correct": 0, "total": 0})
+                g["correct"] += ok
+                g["total"] += 1
+
+        acc, lo, hi = wilson_ci(correct, total)
+        scores: dict[str, Any] = {
+            "Overall": round(acc * 100, 2),
+            "ci_lower": round(lo * 100, 2),
+            "ci_upper": round(hi * 100, 2),
+            "correct": correct,
+            "total": total,
+            "unparsed_rate": round(100 * unparsed / total, 2) if total else 0.0,
+            "_items": items,
+        }
+        for key, g in groups.items():
+            if key != "per_category" or len(g) > 1:
+                scores[key] = {n: {"accuracy": round(100 * c["correct"] / c["total"], 2), **c}
+                               for n, c in g.items()}
+        return scores
+
+    def write_mathverse_audit(self, model_label: str, benchmark: str, out_path: Path) -> Path | None:
+        """CSV of every MathVerse item (gt, extracted answer, verdict, response tail) for a
+        manual check of the rule-based scorer."""
+        import csv
+
+        bm = self.task_for(benchmark)
+        samples = self._latest_samples(self.work_dir.resolve() / model_label)
+        task_files = {t: p for t, p in samples.items() if t == bm or t.startswith(bm + "_")}
+        if not task_files:
+            return None
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_path, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["task", "doc_id", "sample_index", "question_type", "subfield",
+                        "answer", "extracted", "parsed", "correct", "response_tail"])
+            for task, s, mv, resp, scored in self._mathverse_rows(task_files):
+                w.writerow([task, s["doc_id"], mv.get("sample_index"), mv["question_type"],
+                            mv.get("subfield", ""), mv["answer"], scored["pred"],
+                            int(scored["parsed"]), int(scored["correct"]),
+                            resp.strip()[-300:]])
+        return out_path
+
     def _extract_scores(self, task_data: dict) -> dict[str, Any]:
         scores = {}
         for key, value in task_data.items():
@@ -307,3 +418,15 @@ class LmmsEvalRunner:
             scores["Overall"] = next(iter(scores.values()))
 
         return scores
+
+
+# Paper order of the MathVerse problem versions
+_MATHVERSE_VERSIONS = ("text_dominant", "text_lite", "text_only",
+                       "vision_intensive", "vision_dominant", "vision_only")
+
+
+def _mathverse_order(task: str) -> tuple[int, str]:
+    for i, v in enumerate(_MATHVERSE_VERSIONS):
+        if task.endswith(v):
+            return i, task
+    return len(_MATHVERSE_VERSIONS), task

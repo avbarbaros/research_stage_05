@@ -1,0 +1,3 @@
+task: "mathverse_nojudge_text_dominant"
+test_split: text_dominant
+include: _default_template_yaml

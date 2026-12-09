@@ -27,11 +27,17 @@ lmms_eval:
   venv: "/content/MMRM/venvs/lmms_eval"
   work_dir: "/content/drive/MyDrive/MMRM/research_stage_05/outputs/lmms_eval"  # raw outputs; --rescore-only reads these
   model_type: "qwen2_5_vl"
-  timeout_s: null  # per-model limit in seconds; null = none (BLINK+MMVP ≈ 6h on L4)
+  timeout_s: null  # per-model limit in seconds; null = none (BLINK+MMVP ≈ 6h, MathVerse ≈ 10-12h on L4)
   # Overrides each task's own generation settings. MMVP defaults to 16 tokens,
   # which truncates LLaVA-CoT answers before <CONCLUSION>.
   gen_kwargs:
     max_new_tokens: 1024
+  # Our own tasks (relative to the repo root), passed as --include_path
+  include_path: "lmms_eval_tasks"
+  # Benchmark → lmms-eval task or group; unlisted benchmarks use their lowercased name.
+  # mathverse_nojudge = MathVerse testmini, 5 versions × 788, scored by rules, no GPT judge
+  task_map:
+    MathVerse: mathverse_nojudge
 
 # ---------------------------------------------------------------------------
 # E5.1 — Diagnostic sweep
@@ -41,14 +47,8 @@ e5_1:
     primary:
       - BLINK
       - MMVP
-    secondary:
-      - MathVerse_MINI
-      - MathVerse_MINI_Text_Dominant
-      - MathVerse_MINI_Text_Lite
-      - MathVerse_MINI_Vision_Intensive
-      - MathVerse_MINI_Vision_Dominant
-      - MathVerse_MINI_Vision_Only
-      - EMMA
+    secondary:  # --include-secondary
+      - MathVerse
   models:  # also the column order in report.md
     - base
     - sft_baseline

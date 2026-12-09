@@ -1,0 +1,3 @@
+task: "mathverse_nojudge_text_lite"
+test_split: text_lite
+include: _default_template_yaml

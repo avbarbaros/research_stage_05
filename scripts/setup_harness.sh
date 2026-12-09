@@ -45,10 +45,12 @@ echo ""
 
 # Check that target tasks are available
 echo "Checking task availability..."
+# mathverse_nojudge* come from this repo's lmms_eval_tasks/ (judge-free MathVerse)
+TASKS_DIR="$(cd "$(dirname "$0")/.." && pwd)/lmms_eval_tasks"
 $PYTHON -c "
 from lmms_eval.tasks import TaskManager
-tm = TaskManager()
-for task in ['blink', 'mmvp']:
+tm = TaskManager(include_path='$TASKS_DIR')
+for task in ['blink', 'mmvp', 'mathverse_nojudge']:
     if task in tm.all_tasks:
         print(f'  {task}: available')
     else:
