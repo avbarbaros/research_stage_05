@@ -53,7 +53,7 @@ python E5_1_diagnostic_sweep.py --set e5_1.benchmarks.primary='["BLINK"]'
 ```
 
 E5.1 benchmarks are split into **primary** (BLINK, MMVP — always run) and
-**secondary** (MathVerse testmini, 5 versions plus Text Only, scored by rules without a GPT judge — opt-in with
+**secondary** (MathVerse testmini, 5 versions plus Text Only and a no-image shortcut check, scored by rules without a GPT judge — opt-in with
 `--include-secondary`; see `docs/e5_1_evaluation_protocol.md`).
 
 ## Evaluation Paths

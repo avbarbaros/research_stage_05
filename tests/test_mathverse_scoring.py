@@ -185,3 +185,49 @@ def test_text_only_kept_separate_and_paired(tmp_path):
     items = {"rl": {b: res[b].pop("_items") for b in res}}
     report = write_e5_1_report({"rl": res}, items, {"rl": "RL"}, tmp_path / "r.md").read_text()
     assert "| `rl` | 75.0 | 25.0 | +50.0 | 2 | 0 | 4 |" in report
+
+
+def test_noimage_shortcut_check(tmp_path):
+    """No-image logs stay out of MathVerse; the report pairs them with Vision Dominant by
+    problem, split into GeoQA and other sources, with item sources saved per model."""
+    import importlib.util
+    from pathlib import Path
+
+    from common.lmms_eval_runner import LmmsEvalRunner
+    from common.report import write_e5_1_report
+
+    utils_path = Path(__file__).parents[1] / "lmms_eval_tasks/mathverse_nojudge/utils.py"
+    spec = importlib.util.spec_from_file_location("mv_utils", utils_path)
+    mv_utils = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mv_utils)
+    assert mv_utils.mathverse_doc_to_no_visual({"image": object()}) == []
+
+    out = tmp_path / "work" / "rl"
+    out.mkdir(parents=True)
+    sources = {1: "GeoQA", 2: "GeoQA", 3: "Geometry3K", 4: "Geometry3K"}
+    # with the image 1-4 correct; without it the GeoQA problems 1 and 2 still correct
+    for task, right in (("mathverse_nojudge_vision_dominant", {1, 2, 3, 4}),
+                        ("mathverse_nojudge_vision_dominant_noimg", {1, 2})):
+        rows = [{"doc_id": i - 1, "target": "D", "filtered_resps": ["D" if i in right else "A"],
+                 "mathverse_rule_acc": {"answer": "D", "question_type": "multi-choice",
+                                        "choices": CHOICES, "problem_index": str(i),
+                                        "source": sources[i]}}
+                for i in range(1, 5)]
+        (out / f"20260101_samples_{task}.jsonl").write_text("\n".join(map(json.dumps, rows)))
+
+    runner = LmmsEvalRunner(venv="/x", work_dir=str(tmp_path / "work"), task_map={
+        "MathVerse": "mathverse_nojudge", "MathVerse_TextOnly": "mathverse_nojudge_text_only",
+        "MathVerse_NoImage": "mathverse_nojudge_vision_dominant_noimg"})
+    res = runner.parse_existing("rl", ["MathVerse", "MathVerse_NoImage"])
+    assert (res["MathVerse"]["total"], res["MathVerse"]["Overall"]) == (4, 100.0)
+    assert (res["MathVerse_NoImage"]["total"], res["MathVerse_NoImage"]["Overall"]) == (4, 50.0)
+    assert res["MathVerse"]["per_source"]["GeoQA"]["total"] == 2
+
+    items = {"rl": {b: res[b].pop("_items") for b in res}}
+    meta = {"rl": {b: res[b].pop("_item_source") for b in res}}
+    report = write_e5_1_report({"rl": res}, items, {"rl": "RL"}, tmp_path / "r.md",
+                               item_meta=meta).read_text()
+    assert "## MathVerse shortcut check (E5.4)" in report
+    assert "| `rl` | all | 100.0 | 50.0 | 14.3 | +50.0 | 2 | 0 | 4 |" in report
+    assert "| `rl` | GeoQA | 100.0 | 100.0 | 24.9 | +0.0 | 0 | 0 | 2 |" in report
+    assert "| `rl` | other | 100.0 | 0.0 | 10.8 | +100.0 | 2 | 0 | 2 |" in report

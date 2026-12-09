@@ -218,11 +218,50 @@ much each model actually uses the image:
 - A smaller gap after fine-tuning than for `base` means the GeoQA+ training, whose questions state
   the values in text, moved the model towards text-only solving.
 
-This is the MathVerse counterpart of the E5.4 shortcut audit. Text Only is a separate benchmark,
+This measures whether the diagram is used, not shortcuts: the Text Only text contains every
+condition, so solving it is legitimate (the shortcut check is Section 6.6). Text Only is a separate benchmark,
 `MathVerse_TextOnly`, so the MathVerse overall stays the five versions that include a diagram.
 The paper also reports Text Only separately from its overall score; stock lmms-eval's `mathverse`
 group lists it as one of several tasks but defines no combined score. `report.md` shows the
 comparison under "MathVerse: does the diagram help?".
+
+### 6.6 Shortcut check (E5.4): Vision Dominant without the image
+
+Text Only (6.5) is *not* a shortcut test: its text was written to contain every condition, so
+solving it is legitimate. The shortcut test needs items that should be unsolvable without the
+image. In Vision Dominant the numeric conditions (angles, lengths) appear only in the diagram, while
+the question and, for multiple choice, the options stay in the text. Example with the image
+withheld: "As shown in the figure, DE parallel BC, then the size of angle CED is ()", options
+40° / 60° / 120° / 140°. The angles needed to solve it are gone.
+
+`mathverse_nojudge_vision_dominant_noimg` (benchmark `MathVerse_NoImage`) is identical to
+`mathverse_nojudge_vision_dominant` (same split, prompt, decoding and scorer) except that
+`doc_to_visual` returns no image. Keeping it inside lmms-eval means the with/without comparison
+differs only in the image. That is why MathVerse is not run through `E5_4_shortcut_audit.py`, which
+uses its own inference pipeline.
+
+**Chance floor.** A random option on multiple-choice items and 0 on free form. Computed from the
+options in the Vision Dominant prompts:
+
+| Items | n | Chance |
+|---|---|---|
+| All | 788 | 14.3% |
+| GeoQA source | 197 | 24.9% (all 4-option multiple choice) |
+| Other sources | 591 | 10.8% |
+
+**Reading the result:**
+- Without-image accuracy near chance: no shortcut; Vision Dominant measures perception plus
+  reasoning.
+- Clearly above chance: answers come from option priors (e.g. typical angle values) or from
+  recalling the problem.
+- Above chance mainly on **GeoQA** items, and more for `sft_baseline` / `rl_grpo` than for
+  `base`: consistent with memorisation of GeoQA-style problems from GeoQA+ training. Check the
+  overlap between those items and the training questions before drawing that conclusion.
+
+`report.md` shows the per-model paired comparison, split into GeoQA and other sources, under
+"MathVerse shortcut check (E5.4)". The sample logs store each item's `source`, so `per_source`
+tables also appear for every MathVerse benchmark. The chance column uses the full-set values above,
+so it is only exact for complete runs (not `--smoke` or `--limit`).
 
 ## 7. Metrics and statistics
 
@@ -233,6 +272,7 @@ comparison under "MathVerse: does the diagram help?".
 | MMVP pair accuracy | Items `(0,1), (2,3), …` share an image pair; a pair is correct only if both are correct. |
 | BLINK by sub-task | Accuracy per lmms-eval sub-task (`blink_counting`, `blink_jigsaw`, …) |
 | MathVerse by version | Accuracy per problem version (Text Dominant … Vision Only); overall = all 3,940 items pooled, equal to the mean of the five versions |
+| MathVerse shortcut check | Vision Dominant accuracy with vs. without the image per model, on the problems in both, overall and for GeoQA vs. other sources; McNemar on the pairs; chance floor from Section 6.6 |
 | MathVerse diagram effect | Text Dominant − Text Only accuracy per model, on the problems in both; McNemar on the pairs |
 | MathVerse by question type / subfield | Multiple choice vs. free form; dataset `metadata.subfield` |
 | Unparsed rate | Share of responses where the extractor found no letter |
@@ -259,7 +299,7 @@ The stock lmms-eval score is kept alongside each re-scored result as `lmms_eval_
   (same scorer). *Offline check with lmms-eval 0.7.4 and its `dummy` model, 3 items per version:*
   33.33 vs 33.33.
 - [ ] **MathVerse scorer audit.** Each run writes `outputs/e5_1/mathverse_audit_<model>.csv`
-  (and `mathverse_textonly_audit_<model>.csv`)
+  (and `mathverse_textonly_audit_<model>.csv`, `mathverse_noimage_audit_<model>.csv`)
   (gold, extracted answer, verdict, response tail). For each fine-tuned model, hand-check about
   100 free-form rows and 50 multiple-choice rows, and record precision (rule says correct and it
   is) and recall (truly correct and rule agrees). Report the agreement in the appendix.
@@ -314,6 +354,12 @@ python E5_1_diagnostic_sweep.py --config config.yaml --models base --benchmarks 
 python E5_1_diagnostic_sweep.py --config config.yaml --models sft_baseline --benchmarks MathVerse_TextOnly
 python E5_1_diagnostic_sweep.py --config config.yaml --models rl_grpo --benchmarks MathVerse_TextOnly
 
+# E5.4 shortcut check (788 items, image withheld). The paired comparison needs each model's
+# Vision Dominant results too (full MathVerse run, or --subtasks vision_dominant)
+python E5_1_diagnostic_sweep.py --config config.yaml --models base --benchmarks MathVerse_NoImage
+python E5_1_diagnostic_sweep.py --config config.yaml --models sft_baseline --benchmarks MathVerse_NoImage
+python E5_1_diagnostic_sweep.py --config config.yaml --models rl_grpo --benchmarks MathVerse_NoImage
+
 # Re-score all saved lmms-eval outputs and rebuild the report (no inference)
 python E5_1_diagnostic_sweep.py --config config.yaml --rescore-only
 ```
@@ -329,7 +375,7 @@ rate), hence the `--subtasks` split.
 | `outputs/e5_1/per_model/<model>.json` | Re-scored results and per-item correctness for one model |
 | `outputs/e5_1/results.json` | All models combined |
 | `outputs/e5_1/report.md` | Main table, pairwise tests, per-sub-task / question-type / subfield tables, format compliance |
-| `outputs/e5_1/mathverse_audit_<model>.csv`, `mathverse_textonly_audit_<model>.csv` | Per-item MathVerse gold, extraction and verdict, for the manual audit |
+| `outputs/e5_1/mathverse_audit_<model>.csv`, `mathverse_textonly_audit_<model>.csv`, `mathverse_noimage_audit_<model>.csv` | Per-item MathVerse gold, extraction and verdict, for the manual audit |
 
 ## 11. Suggested wording for the paper
 
@@ -355,7 +401,10 @@ For MathVerse:
 > absolute MathVerse numbers are not directly comparable with GPT-judged results, but all models
 > are scored identically. We do not compute the CoT-E step score. To test whether models use the
 > diagram at all, we also evaluate the Text Only version (the same problems without the diagram)
-> and compare it with Text Dominant, paired by problem.
+> and compare it with Text Dominant, paired by problem. As a shortcut check, we evaluate Vision
+> Dominant with the image withheld, where the numeric conditions exist only in the diagram:
+> accuracy above the chance floor of 14.3% indicates answers drawn from option priors or recall
+> rather than from the image.
 
 Fill in X once the base-model agreement check (Section 8) is done, and N and Z after the MathVerse
 audit.

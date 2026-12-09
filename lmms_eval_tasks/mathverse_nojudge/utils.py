@@ -22,6 +22,11 @@ def mathverse_doc_to_visual(doc):
     return [doc["image"].convert("RGB")]
 
 
+def mathverse_doc_to_no_visual(doc):
+    """Image withheld on purpose (shortcut check); the prompt is unchanged."""
+    return []
+
+
 def mathverse_doc_to_text(doc, lmms_eval_specific_kwargs=None):
     return doc["query_wo"]
 
@@ -43,6 +48,7 @@ def mathverse_process_results(doc, results):
         "version": doc["problem_version"],
         "question_type": doc["question_type"],
         "subfield": meta.get("subfield", ""),
+        "source": meta.get("source", ""),
         "answer": doc["answer"],
         "choices": choices,
         "pred": scored["pred"],

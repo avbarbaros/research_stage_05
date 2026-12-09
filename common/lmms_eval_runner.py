@@ -352,17 +352,21 @@ class LmmsEvalRunner:
 
         correct = total = unparsed = 0
         groups: dict[str, dict[str, dict[str, int]]] = {
-            "per_category": {}, "per_question_type": {}, "per_subfield": {}}
+            "per_category": {}, "per_question_type": {}, "per_subfield": {}, "per_source": {}}
         items: dict[str, bool] = {}
+        item_source: dict[str, str] = {}
         for task, s, mv, _resp, scored in cls._mathverse_rows(task_files):
             ok = scored["correct"]
             # Keyed by problem so versions can be paired (Text Dominant vs Text Only)
-            items[f"{task}:{mv.get('problem_index', s['doc_id'])}"] = ok
+            key = f"{task}:{mv.get('problem_index', s['doc_id'])}"
+            items[key] = ok
+            item_source[key] = mv.get("source") or "unknown"  # logs before 'source' was stored
             correct += ok
             total += 1
             unparsed += not scored["parsed"]
             for key, name in (("per_category", task), ("per_question_type", mv["question_type"]),
-                              ("per_subfield", mv.get("subfield") or "unknown")):
+                              ("per_subfield", mv.get("subfield") or "unknown"),
+                              ("per_source", mv.get("source") or "unknown")):
                 g = groups[key].setdefault(name, {"correct": 0, "total": 0})
                 g["correct"] += ok
                 g["total"] += 1
@@ -376,6 +380,7 @@ class LmmsEvalRunner:
             "total": total,
             "unparsed_rate": round(100 * unparsed / total, 2) if total else 0.0,
             "_items": items,
+            "_item_source": item_source,  # E5.1 moves this to per_model/*.json "item_meta"
         }
         for key, g in groups.items():
             if key != "per_category" or len(g) > 1:
@@ -395,11 +400,11 @@ class LmmsEvalRunner:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["task", "doc_id", "sample_index", "question_type", "subfield",
+            w.writerow(["task", "doc_id", "sample_index", "question_type", "source", "subfield",
                         "answer", "extracted", "parsed", "correct", "response_tail"])
             for task, s, mv, resp, scored in self._mathverse_rows(task_files):
                 w.writerow([task, s["doc_id"], mv.get("sample_index"), mv["question_type"],
-                            mv.get("subfield", ""), mv["answer"], scored["pred"],
+                            mv.get("source", ""), mv.get("subfield", ""), mv["answer"], scored["pred"],
                             int(scored["parsed"]), int(scored["correct"]),
                             resp.strip()[-300:]])
         return out_path

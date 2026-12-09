@@ -41,6 +41,8 @@ lmms_eval:
   task_map:
     MathVerse: mathverse_nojudge
     MathVerse_TextOnly: mathverse_nojudge_text_only
+    # E5.4 shortcut check: Vision Dominant with the image withheld
+    MathVerse_NoImage: mathverse_nojudge_vision_dominant_noimg
 
 # ---------------------------------------------------------------------------
 # E5.1 — Diagnostic sweep
@@ -53,6 +55,7 @@ e5_1:
     secondary:  # --include-secondary
       - MathVerse
       - MathVerse_TextOnly
+      - MathVerse_NoImage
   models:  # also the column order in report.md
     - base
     - sft_baseline
@@ -86,6 +89,7 @@ e5_3:
 # E5.4 — Shortcut audit
 # ---------------------------------------------------------------------------
 e5_4:
+  # MathVerse's shortcut check runs via E5.1 / lmms-eval: --benchmarks MathVerse_NoImage
   benchmarks:
     - MMMU
     - MathVista

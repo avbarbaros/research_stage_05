@@ -137,6 +137,9 @@ def _save_per_model(all_results: dict[str, dict[str, dict]], per_model_dir: Path
         for bench, scores in bench_scores.items():
             scores = dict(scores)
             saved["items"][bench] = scores.pop("_items", {})
+            source = scores.pop("_item_source", None)
+            if source is not None:
+                saved.setdefault("item_meta", {})[bench] = source
             saved["results"][bench] = scores
         path.write_text(json.dumps(saved, indent=2))
         log.info("Saved %s results to %s", model_key, path)
@@ -177,12 +180,14 @@ def _finalize(cfg: dict, output_dir: Path) -> None:
 
     all_results = {k: saved[k]["results"] for k in keys}
     items = {k: saved[k]["items"] for k in keys}
+    item_meta = {k: saved[k].get("item_meta", {}) for k in keys}
     save_results(all_results, output_dir / "results.json")
 
     labels = {k: get(cfg, f"adapters.{k}.name", k) for k in keys}
     if "base" in labels:
         labels["base"] = f"Base ({get(cfg, 'model.base', 'base')})"
-    report_path = write_e5_1_report(all_results, items, labels, output_dir / "report.md")
+    report_path = write_e5_1_report(all_results, items, labels, output_dir / "report.md",
+                                    item_meta=item_meta)
     log.info("Report written to %s", report_path)
 
     rows = build_capability_profile(all_results)

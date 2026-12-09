@@ -1,0 +1,8 @@
+# E5.4 shortcut check: Vision Dominant with the image withheld. The numeric conditions
+# (angles, lengths) exist only in the diagram, so accuracy above chance means the model
+# answers from option priors or recalls the problem. Identical to
+# mathverse_nojudge_vision_dominant except that no image is sent. Outside the group.
+task: "mathverse_nojudge_vision_dominant_noimg"
+test_split: vision_dominant
+include: _default_template_yaml
+doc_to_visual: !function utils.mathverse_doc_to_no_visual

@@ -4,6 +4,11 @@
 Drop the image entirely and evaluate text-only. Measures the fraction of
 benchmark items that are answerable without visual information.
 
+MathVerse is not audited here: its shortcut check runs through lmms-eval as the
+E5.1 benchmark MathVerse_NoImage (Vision Dominant with the image withheld), so the
+with/without-image comparison uses the same prompt, decoding and scorer. See
+docs/e5_1_evaluation_protocol.md, Section 6.6.
+
 Usage:
     python E5_4_shortcut_audit.py --config config.yaml --model rl_grpo
     python E5_4_shortcut_audit.py --config config.yaml --model sft_baseline --benchmarks MMMU MathVista

@@ -15,8 +15,10 @@ def write_e5_1_report(
     items: dict[str, dict[str, dict[str, bool]]],
     labels: dict[str, str],
     output_path: str | Path,
+    item_meta: dict[str, dict[str, dict[str, str]]] | None = None,
 ) -> Path:
-    """results: model → benchmark → scores; items: model → benchmark → item_id → correct.
+    """results: model → benchmark → scores; items: model → benchmark → item_id → correct;
+    item_meta: model → benchmark → item_id → source (MathVerse only).
 
     Models appear in the order of `results`.
     """
@@ -57,7 +59,10 @@ def write_e5_1_report(
             "",
         ]
 
-    reliance = _image_reliance_table(results, items, models)
+    item_meta = item_meta or {}
+    reliance = _version_pair_table(
+        items, item_meta, models, ("MathVerse", _MV + "text_dominant"),
+        ("MathVerse_TextOnly", _MV + "text_only"), ("Text Dominant", "Text Only"))
     if reliance:
         out += [
             "## MathVerse: does the diagram help?",
@@ -70,9 +75,29 @@ def write_e5_1_report(
             "",
         ]
 
+    shortcut = _version_pair_table(
+        items, item_meta, models, ("MathVerse", _MV + "vision_dominant"),
+        ("MathVerse_NoImage", _MV + "vision_dominant_noimg"), ("With image", "Without image"),
+        by_source=True, chance=_NOIMG_CHANCE)
+    if shortcut:
+        out += [
+            "## MathVerse shortcut check (E5.4): Vision Dominant without the image",
+            "",
+            "Vision Dominant puts the numeric conditions (angles, lengths) only in the diagram. "
+            "Without the image the question is unsolvable, so accuracy above *Chance* (a "
+            "random option on multiple-choice items, 0 on free form) means the model answers "
+            "from option priors or recalls the problem. *GeoQA* items come from the source of "
+            "the GeoQA+ training data; a gain on them alone points to memorisation. "
+            "Δ = with − without image; paired by problem; McNemar as above.",
+            "",
+            shortcut,
+            "",
+        ]
+
     for bench in benchmarks:
         for key, title, col in (("per_category", "by sub-task", "Sub-task"),
                                 ("per_question_type", "by question type", "Question type"),
+                                ("per_source", "by source", "Source"),
                                 ("per_subfield", "by subfield", "Subfield")):
             sub = _subtask_table(results, models, bench, key, col)
             if sub:
@@ -146,30 +171,59 @@ def _pairwise_table(results, items, models, benchmarks) -> str:
                    "Only 1st correct", "Paired n", "McNemar p"], rows)
 
 
-def _image_reliance_table(results, items, models) -> str | None:
-    td_task, to_task = "mathverse_nojudge_text_dominant", "mathverse_nojudge_text_only"
+# Chance accuracy of Vision Dominant without the image: 1/len(options) on multiple-choice
+# items (options remain in the text), 0 on free form. Computed from the dataset's prompts.
+_NOIMG_CHANCE = {"all": 14.3, "GeoQA": 24.9, "other": 10.8}
+
+_MV = "mathverse_nojudge_"
+
+
+def _version_items(items, model, bench, task) -> dict[str, bool]:
+    """problem_index → correct for one MathVerse task."""
+    return {k.split(":", 1)[1]: v for k, v in items.get(model, {}).get(bench, {}).items()
+            if k.startswith(task + ":")}
+
+
+def _version_pair_table(items, item_meta, models, a, b, labels, by_source=False,
+                        chance=None) -> str | None:
+    """Same problems under two MathVerse versions, paired per model.
+
+    a, b: (benchmark, task). Δ = a − b. With by_source, adds GeoQA (the source of the
+    GeoQA+ training data) and all other sources as separate rows.
+    """
     rows = []
     for m in models:
-        td = {k.split(":", 1)[1]: v for k, v in items.get(m, {}).get("MathVerse", {}).items()
-              if k.startswith(td_task + ":")}
-        to = {k.split(":", 1)[1]: v for k, v in items.get(m, {}).get("MathVerse_TextOnly", {}).items()
-              if k.startswith(to_task + ":")}
-        shared = td.keys() & to.keys()
+        ia, ib = _version_items(items, m, *a), _version_items(items, m, *b)
+        shared = ia.keys() & ib.keys()
         if not shared:
             continue
-        both = sum(td[k] and to[k] for k in shared)
-        td_only = sum(td[k] and not to[k] for k in shared)
-        to_only = sum(to[k] and not td[k] for k in shared)
-        neither = len(shared) - both - td_only - to_only
-        _, p = mcnemar_test(both, td_only, to_only, neither)
-        acc_td, acc_to = 100 * (both + td_only) / len(shared), 100 * (both + to_only) / len(shared)
-        rows.append([f"`{m}`", f"{acc_td:.1f}", f"{acc_to:.1f}", f"{acc_td - acc_to:+.1f}",
-                     str(td_only), str(to_only), str(len(shared)),
-                     f"{p:.3g}{' *' if p < 0.05 else ''}"])
+        groups = [("all", shared)]
+        if by_source:
+            src = {k.split(":", 1)[1]: v for k, v in
+                   item_meta.get(m, {}).get(a[0], {}).items() if k.startswith(a[1] + ":")}
+            if any(v != "unknown" for v in src.values()):
+                groups += [("GeoQA", {k for k in shared if src.get(k) == "GeoQA"}),
+                           ("other", {k for k in shared if src.get(k, "unknown") != "GeoQA"})]
+        for name, keys in groups:
+            if not keys:
+                continue
+            both = sum(ia[k] and ib[k] for k in keys)
+            a_only = sum(ia[k] and not ib[k] for k in keys)
+            b_only = sum(ib[k] and not ia[k] for k in keys)
+            _, p = mcnemar_test(both, a_only, b_only, len(keys) - both - a_only - b_only)
+            acc_a, acc_b = 100 * (both + a_only) / len(keys), 100 * (both + b_only) / len(keys)
+            row = [f"`{m}`"] + ([name] if by_source else []) + [
+                f"{acc_a:.1f}", f"{acc_b:.1f}"]
+            if chance:
+                row.append(f"{chance.get(name, chance['all']):.1f}")
+            rows.append(row + [f"{acc_a - acc_b:+.1f}", str(a_only), str(b_only), str(len(keys)),
+                               f"{p:.3g}{' *' if p < 0.05 else ''}"])
     if not rows:
         return None
-    return _table(["Model", "Text Dominant", "Text Only", "Δ (pp)", "Only with diagram",
-                   "Only without diagram", "Paired n", "McNemar p"], rows)
+    header = ["Model"] + (["Items"] if by_source else []) + [labels[0], labels[1]]
+    header += (["Chance"] if chance else []) + [
+        "Δ (pp)", f"Only {labels[0].lower()}", f"Only {labels[1].lower()}", "Paired n", "McNemar p"]
+    return _table(header, rows)
 
 
 def _subtask_table(results, models, bench, key="per_category", col="Sub-task") -> str | None:
