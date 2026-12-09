@@ -16,7 +16,9 @@ adapters:
     name: "GRPO RL (E4.2, seed 42)"
     path: "/content/drive/MyDrive/MMRM/research_stage_04/outputs/e4_2/e4_2_grpo_s42/adapter_final"
 
+# Checkpoints lmms-eval evaluates. "base" is the HF Hub ID (no merge needed).
 merged_models:
+  base: "Qwen/Qwen2.5-VL-7B-Instruct"
   sft_baseline: "outputs/merged_models/sft_baseline"
   rl_grpo: "outputs/merged_models/rl_grpo"
 
@@ -25,6 +27,10 @@ lmms_eval:
   work_dir: "outputs/lmms_eval"
   model_type: "qwen2_5_vl"
   timeout_s: null  # per-model limit in seconds; null = none (BLINK+MMVP ≈ 6h on L4)
+  # Overrides each task's own generation settings. MMVP defaults to 16 tokens,
+  # which truncates LLaVA-CoT answers before <CONCLUSION>.
+  gen_kwargs:
+    max_new_tokens: 1024
 
 # ---------------------------------------------------------------------------
 # E5.1 — Diagnostic sweep
@@ -42,7 +48,8 @@ e5_1:
       - MathVerse_MINI_Vision_Dominant
       - MathVerse_MINI_Vision_Only
       - EMMA
-  models:
+  models:  # also the column order in report.md
+    - base
     - sft_baseline
     - rl_grpo
 

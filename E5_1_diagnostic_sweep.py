@@ -46,16 +46,36 @@ def main(argv: list[str] | None = None) -> None:
                             help="Force custom inference path (skip lmms-eval)")
         parser.add_argument("--models", nargs="*", default=None,
                             help="Model keys to evaluate (default: all in config)")
+        parser.add_argument("--benchmarks", nargs="*", default=None,
+                            help="Override benchmark list (e.g. --benchmarks MMVP)")
+        parser.add_argument("--rescore-only", action="store_true",
+                            help="Re-score existing lmms-eval sample logs; run no inference")
+        parser.add_argument("--report-only", action="store_true",
+                            help="Rebuild results.json and report.md from saved per-model results")
+        parser.add_argument("--smoke", type=int, nargs="?", const=5, default=None, metavar="N",
+                            help="Smoke test: N items per task (default 5), written to separate "
+                                 "*_smoke folders so full-run results are never mixed with it")
 
     cfg, args = load_config(argv, extra_args_fn=extra_args)
 
     output_dir = Path(get(cfg, "output_dir", "outputs")) / "e5_1"
+    if args.smoke:
+        output_dir = output_dir.with_name("e5_1_smoke")
+        cfg.setdefault("lmms_eval", {})["work_dir"] = (
+            get(cfg, "lmms_eval.work_dir", "outputs/lmms_eval").rstrip("/") + "_smoke")
+        log.info("SMOKE TEST: %d items per task → %s", args.smoke, output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.report_only:
+        _finalize(cfg, output_dir)
+        return
 
     # --- Determine benchmarks ---
     benchmarks = list(get(cfg, "e5_1.benchmarks.primary", ["BLINK", "MMVP"]))
     if args.include_secondary:
         benchmarks += get(cfg, "e5_1.benchmarks.secondary", [])
+    if args.benchmarks:
+        benchmarks = args.benchmarks
     log.info("Benchmarks: %s", benchmarks)
 
     # --- Determine models ---
@@ -65,8 +85,13 @@ def main(argv: list[str] | None = None) -> None:
     # --- Choose evaluation path ---
     all_results: dict[str, dict[str, dict]] = {}
 
-    if not args.custom_only:
-        all_results = _run_harness_path(cfg, model_keys, benchmarks, output_dir)
+    if args.rescore_only:
+        all_results = _rescore_harness_outputs(cfg, model_keys, benchmarks)
+        if not any(all_results.values()):
+            log.error("No lmms-eval sample logs found to re-score")
+            sys.exit(1)
+    elif not args.custom_only:
+        all_results = _run_harness_path(cfg, model_keys, benchmarks, output_dir, limit=args.smoke)
 
     # Fallback: if no model produced any benchmark scores, use custom inference
     has_scores = any(
@@ -78,9 +103,39 @@ def main(argv: list[str] | None = None) -> None:
             log.warning("lmms-eval produced no scores — falling back to custom inference")
         else:
             log.info("Falling back to custom inference path")
-        all_results = _run_custom_path(cfg, model_keys, benchmarks, output_dir)
+        all_results = _run_custom_path(cfg, model_keys, benchmarks, output_dir, limit=args.smoke)
 
-    # --- Capability profile ---
+    _save_per_model(all_results, output_dir / "per_model")
+
+    if args.smoke and not args.custom_only:
+        runner = _make_runner(cfg)
+        log.info("Sample responses and applied generation settings:")
+        for model_key in model_keys:
+            runner.preview(model_key, benchmarks)
+
+    _finalize(cfg, output_dir)
+
+
+def _save_per_model(all_results: dict[str, dict[str, dict]], per_model_dir: Path) -> None:
+    """Merge this run into per_model/{model}.json, replacing only the benchmarks just scored."""
+    per_model_dir.mkdir(parents=True, exist_ok=True)
+    for model_key, bench_scores in all_results.items():
+        if not bench_scores:
+            continue
+        path = per_model_dir / f"{model_key}.json"
+        saved = json.loads(path.read_text()) if path.exists() else {"results": {}, "items": {}}
+        for bench, scores in bench_scores.items():
+            scores = dict(scores)
+            saved["items"][bench] = scores.pop("_items", {})
+            saved["results"][bench] = scores
+        path.write_text(json.dumps(saved, indent=2))
+        log.info("Saved %s results to %s", model_key, path)
+
+
+def _finalize(cfg: dict, output_dir: Path) -> None:
+    """Combine every saved model into results.json, report.md, CSV and plot."""
+    from common.config import get
+    from common.report import write_e5_1_report
     from common.analysis import (
         build_capability_profile,
         print_capability_table,
@@ -88,7 +143,23 @@ def main(argv: list[str] | None = None) -> None:
         save_results,
     )
 
+    per_model_dir = output_dir / "per_model"
+    order = list(get(cfg, "e5_1.models", []))
+    saved = {p.stem: json.loads(p.read_text()) for p in sorted(per_model_dir.glob("*.json"))}
+    if not saved:
+        log.error("No saved model results in %s", per_model_dir)
+        sys.exit(1)
+    keys = [k for k in order if k in saved] + [k for k in saved if k not in order]
+
+    all_results = {k: saved[k]["results"] for k in keys}
+    items = {k: saved[k]["items"] for k in keys}
     save_results(all_results, output_dir / "results.json")
+
+    labels = {k: get(cfg, f"adapters.{k}.name", k) for k in keys}
+    if "base" in labels:
+        labels["base"] = f"Base ({get(cfg, 'model.base', 'base')})"
+    report_path = write_e5_1_report(all_results, items, labels, output_dir / "report.md")
+    log.info("Report written to %s", report_path)
 
     rows = build_capability_profile(all_results)
     table = print_capability_table(rows)
@@ -101,7 +172,8 @@ def main(argv: list[str] | None = None) -> None:
         log.info("Capability profile saved to %s", output_dir / "capability_profile.csv")
 
     # Plot
-    plot_capability_comparison(rows, output_dir / "capability_comparison.png")
+    plot_capability_comparison(rows, output_dir / "capability_comparison.png",
+                               title="E5.1 Diagnostic Sweep: " + " vs ".join(keys))
 
     log.info("E5.1 complete. Results in %s", output_dir)
 
@@ -110,19 +182,37 @@ def main(argv: list[str] | None = None) -> None:
 # Path A — lmms-eval
 # ---------------------------------------------------------------------------
 
-def _run_harness_path(
-    cfg: dict, model_keys: list[str], benchmarks: list[str], output_dir: Path,
-) -> dict[str, dict[str, dict]]:
-    """Run evaluation via lmms-eval subprocess."""
+def _make_runner(cfg: dict):
     from common.config import get
     from common.lmms_eval_runner import LmmsEvalRunner
 
-    runner = LmmsEvalRunner(
+    return LmmsEvalRunner(
         venv=get(cfg, "lmms_eval.venv", ""),
         work_dir=get(cfg, "lmms_eval.work_dir", "outputs/lmms_eval"),
         model_type=get(cfg, "lmms_eval.model_type", "qwen2_5_vl"),
         timeout=get(cfg, "lmms_eval.timeout_s", None),
     )
+
+
+def _rescore_harness_outputs(
+    cfg: dict, model_keys: list[str], benchmarks: list[str],
+) -> dict[str, dict[str, dict]]:
+    runner = _make_runner(cfg)
+    all_results = {}
+    for model_key in model_keys:
+        log.info("Re-scoring saved lmms-eval outputs for %s", model_key)
+        all_results[model_key] = runner.parse_existing(model_key, benchmarks)
+    return all_results
+
+
+def _run_harness_path(
+    cfg: dict, model_keys: list[str], benchmarks: list[str], output_dir: Path,
+    limit: int | None = None,
+) -> dict[str, dict[str, dict]]:
+    """Run evaluation via lmms-eval subprocess."""
+    from common.config import get
+
+    runner = _make_runner(cfg)
 
     if not runner.available:
         log.warning("lmms-eval not available — will fall back to custom path")
@@ -133,7 +223,8 @@ def _run_harness_path(
 
     for model_key in model_keys:
         model_path = merged_paths.get(model_key)
-        if not model_path or not Path(model_path).exists():
+        is_hub_id = bool(model_path) and model_key == "base"
+        if not model_path or not (is_hub_id or Path(model_path).exists()):
             log.error("Merged model not found for %s at %s. Run merge_adapters.py first.",
                       model_key, model_path)
             continue
@@ -147,6 +238,8 @@ def _run_harness_path(
                 model_path=model_path,
                 benchmarks=benchmarks,
                 model_label=model_key,
+                gen_kwargs=get(cfg, "lmms_eval.gen_kwargs", None),
+                limit=limit,
             )
             all_results[model_key] = results
         except Exception as e:
@@ -162,13 +255,14 @@ def _run_harness_path(
 
 def _run_custom_path(
     cfg: dict, model_keys: list[str], benchmarks: list[str], output_dir: Path,
+    limit: int | None = None,
 ) -> dict[str, dict[str, dict]]:
     """Run evaluation via custom inference + scoring."""
     from common.config import get
     from common.model_utils import load_model
     from common.dataset_loaders import load_benchmark, LOADERS
     from common.batched_generate import batched_generate, default_message_fn
-    from common.scoring_logic import compute_accuracy
+    from common.scoring_logic import compute_accuracy, extract_choice_letter
 
     all_results = {}
 
@@ -195,7 +289,7 @@ def _run_custom_path(
                 continue
 
             log.info("Running %s on %s", model_key, benchmark)
-            items_raw = load_benchmark(benchmark)
+            items_raw = load_benchmark(benchmark, max_items=limit)
             items = [
                 {
                     "id": item.id,
@@ -221,7 +315,13 @@ def _run_custom_path(
             )
 
             scores = compute_accuracy(predictions)
-            model_results[benchmark] = {"Overall": scores["accuracy"], **scores}
+            model_results[benchmark] = {
+                "Overall": scores["accuracy"], **scores,
+                "unparsed_rate": round(100 * sum(
+                    not extract_choice_letter(p.get("response", "")) for p in predictions
+                ) / max(len(predictions), 1), 2),
+                "_items": {str(p["id"]): bool(p.get("is_correct")) for p in predictions},
+            }
             log.info("  %s accuracy: %.1f%% (%d/%d)",
                      benchmark, scores["accuracy"], scores["correct"], scores["total"])
 

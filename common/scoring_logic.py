@@ -48,14 +48,32 @@ def extract_answer(response: str, question_type: str = "multiple_choice") -> str
 # Scoring functions
 # ---------------------------------------------------------------------------
 
+def extract_choice_letter(response: str) -> str:
+    """Option letter (A–H) from a response, or "" if none is found.
+
+    Looks inside <CONCLUSION> first (LLaVA-CoT format), else the whole text.
+    Tries, in order: a leading letter ("B", "(B) Closed", "B. Closed"),
+    "answer is B", a parenthesised "(B)", then any standalone capital A–H.
+    """
+    m = re.search(r"<CONCLUSION>\s*(.*?)\s*(?:</CONCLUSION>|$)", response, re.DOTALL)
+    text = (m.group(1) if m else response).strip()
+    for pattern in (
+        r"^\(?([A-H])\)?(?=[\s.:,)]|$)",
+        r"[Aa]nswer(?: is)?[:\s]*\(?([A-H])\)?(?=[\s.:,)]|$)",
+        r"\(([A-H])\)",
+        r"\b([A-H])\b",
+    ):
+        hit = re.search(pattern, text)
+        if hit:
+            return hit.group(1)
+    return ""
+
+
 def score_multiple_choice(predicted: str, ground_truth: str) -> bool:
-    """Score a multiple-choice answer (letter comparison)."""
-    pred = extract_answer(predicted, "multiple_choice").upper().strip()
-    gt = ground_truth.upper().strip()
-    # Handle both "A" and "(A)" formats
-    pred = re.sub(r"[^A-Z]", "", pred)[:1]
-    gt = re.sub(r"[^A-Z]", "", gt)[:1]
-    return pred == gt
+    """Score a multiple-choice answer (letter comparison; gt may be "A" or "(A)")."""
+    gt = re.search(r"[A-H]", ground_truth.upper())
+    pred = extract_choice_letter(predicted)
+    return bool(gt and pred) and pred == gt.group(0)
 
 
 def score_free_form(predicted: str, ground_truth: str, tolerance: float = 0.01) -> bool:
