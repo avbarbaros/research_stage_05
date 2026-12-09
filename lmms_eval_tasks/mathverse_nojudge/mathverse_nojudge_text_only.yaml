@@ -1,0 +1,7 @@
+# Text Only: the Text Dominant problems with the diagram removed (no image).
+# Separate dataset config; deliberately outside the mathverse_nojudge group so the
+# MathVerse overall stays the five versions that include a diagram.
+task: "mathverse_nojudge_text_only"
+dataset_name: testmini_text_only
+test_split: text_only
+include: _default_template_yaml

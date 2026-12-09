@@ -47,7 +47,7 @@ Both fine-tuned models were trained on LLaVA-CoT, whose target format is:
 | Harness | `python -m lmms_eval --model qwen2_5_vl --batch_size 1 --log_samples` |
 | BLINK | Task group `blink`, 14 sub-tasks, `BLINK-Benchmark/BLINK`, **val** split (test answers are hidden) |
 | MMVP | Task `mmvp`, `lmms-lab-eval/MMVP`, 300 questions forming 150 image pairs |
-| MathVerse | `CaraJ/MathVerse-lmmseval`, `testmini_version_split`: 5 problem versions × 788 = 3,940 items. Prompt `query_wo` (the stock 0-shot "format-prompt"); same `doc_to_visual` as stock (no image for Text Only, which we do not run) |
+| MathVerse | `CaraJ/MathVerse-lmmseval`, `testmini_version_split`: 5 problem versions × 788 = 3,940 items, plus Text Only (`testmini_text_only`, 788 items, no image) reported separately. Prompt `query_wo` (the stock 0-shot "format-prompt"); same `doc_to_visual` as stock |
 | Prompts | lmms-eval defaults, including the instruction to answer with the option letter only |
 | Image preprocessing | lmms-eval's Qwen2.5-VL wrapper defaults |
 | Decoding | Greedy (no sampling), single run |
@@ -150,12 +150,14 @@ model in the scoring loop, so neither path is usable.
 `config.yaml` as `lmms_eval.include_path`; `lmms_eval.task_map` maps `MathVerse` to the group
 `mathverse_nojudge`). It defines one task per problem version, `mathverse_nojudge_text_dominant`,
 `…_text_lite`, `…_vision_intensive`, `…_vision_dominant`, `…_vision_only`, plus the group.
+`mathverse_nojudge_text_only` is a sixth task, mapped to its own benchmark `MathVerse_TextOnly`
+and kept outside the group (Section 6.5).
 
 | Component | vs. stock `mathverse_testmini_*` |
 |---|---|
 | Dataset, splits | Identical |
 | Prompt | Identical: `doc["query_wo"]` (direct-answer "format-prompt", 0-shot) |
-| Image | Identical: `doc["image"]` as RGB |
+| Image | Identical: `doc["image"]` as RGB; no image when the field is empty (Text Only) |
 | Generation settings | Identical (`max_new_tokens: 1024`, greedy, `until: ["ASSISTANT:"]`) |
 | `process_results` | **Replaced**: rule-based scorer below; no network calls |
 | Metric | `mathverse_rule_acc`: accuracy; group score weighted by size (all versions have 788 items) |
@@ -202,10 +204,25 @@ in all five versions scores as correct against itself.
   numbers than the stated tolerance. Expect rule-based accuracy to be somewhat *lower* than a GPT
   judge's on free-form items. MC items should be almost unaffected.
 - **CoT-E (the paper's step-level GPT score) is not computed.** We report accuracy only.
-- **Text Only** (`testmini_text_only`) is not run; it has no image and so does not inform the
-  perception question.
 - The **same scorer is applied to all three models**, so model comparisons are unaffected by the
   choice of scorer except through phrasing differences, which the audit below measures.
+
+### 6.5 Text Only: does the diagram help?
+
+Text Only poses the same 788 problems as Text Dominant with the diagram removed; the text still
+contains all conditions. Comparing the two, per model and paired by `problem_index`, measures how
+much each model actually uses the image:
+
+- Text Dominant ≫ Text Only: the model reads and uses the diagram.
+- Text Dominant ≈ Text Only: the model solves these problems from the text and ignores the image.
+- A smaller gap after fine-tuning than for `base` means the GeoQA+ training, whose questions state
+  the values in text, moved the model towards text-only solving.
+
+This is the MathVerse counterpart of the E5.4 shortcut audit. Text Only is a separate benchmark,
+`MathVerse_TextOnly`, so the MathVerse overall stays the five versions that include a diagram.
+The paper also reports Text Only separately from its overall score; stock lmms-eval's `mathverse`
+group lists it as one of several tasks but defines no combined score. `report.md` shows the
+comparison under "MathVerse: does the diagram help?".
 
 ## 7. Metrics and statistics
 
@@ -216,6 +233,7 @@ in all five versions scores as correct against itself.
 | MMVP pair accuracy | Items `(0,1), (2,3), …` share an image pair; a pair is correct only if both are correct. |
 | BLINK by sub-task | Accuracy per lmms-eval sub-task (`blink_counting`, `blink_jigsaw`, …) |
 | MathVerse by version | Accuracy per problem version (Text Dominant … Vision Only); overall = all 3,940 items pooled, equal to the mean of the five versions |
+| MathVerse diagram effect | Text Dominant − Text Only accuracy per model, on the problems in both; McNemar on the pairs |
 | MathVerse by question type / subfield | Multiple choice vs. free form; dataset `metadata.subfield` |
 | Unparsed rate | Share of responses where the extractor found no letter |
 | Pairwise Δ | Difference in accuracy between two models, in percentage points |
@@ -241,6 +259,7 @@ The stock lmms-eval score is kept alongside each re-scored result as `lmms_eval_
   (same scorer). *Offline check with lmms-eval 0.7.4 and its `dummy` model, 3 items per version:*
   33.33 vs 33.33.
 - [ ] **MathVerse scorer audit.** Each run writes `outputs/e5_1/mathverse_audit_<model>.csv`
+  (and `mathverse_textonly_audit_<model>.csv`)
   (gold, extracted answer, verdict, response tail). For each fine-tuned model, hand-check about
   100 free-form rows and 50 multiple-choice rows, and record precision (rule says correct and it
   is) and recall (truly correct and rule agrees). Report the agreement in the appendix.
@@ -290,6 +309,11 @@ python E5_1_diagnostic_sweep.py --config config.yaml --models sft_baseline --ben
     --subtasks vision_intensive vision_dominant vision_only
 # … same two commands for rl_grpo
 
+# Text Only (788 items, no image): one run per model
+python E5_1_diagnostic_sweep.py --config config.yaml --models base --benchmarks MathVerse_TextOnly
+python E5_1_diagnostic_sweep.py --config config.yaml --models sft_baseline --benchmarks MathVerse_TextOnly
+python E5_1_diagnostic_sweep.py --config config.yaml --models rl_grpo --benchmarks MathVerse_TextOnly
+
 # Re-score all saved lmms-eval outputs and rebuild the report (no inference)
 python E5_1_diagnostic_sweep.py --config config.yaml --rescore-only
 ```
@@ -305,7 +329,7 @@ rate), hence the `--subtasks` split.
 | `outputs/e5_1/per_model/<model>.json` | Re-scored results and per-item correctness for one model |
 | `outputs/e5_1/results.json` | All models combined |
 | `outputs/e5_1/report.md` | Main table, pairwise tests, per-sub-task / question-type / subfield tables, format compliance |
-| `outputs/e5_1/mathverse_audit_<model>.csv` | Per-item MathVerse gold, extraction and verdict, for the manual audit |
+| `outputs/e5_1/mathverse_audit_<model>.csv`, `mathverse_textonly_audit_<model>.csv` | Per-item MathVerse gold, extraction and verdict, for the manual audit |
 
 ## 11. Suggested wording for the paper
 
@@ -329,7 +353,9 @@ For MathVerse:
 > structure, or by symbolic equivalence. A manual audit of N responses found the rules agree with
 > human judgement on Z%. Because rules are stricter than an LLM judge on unusual phrasings, our
 > absolute MathVerse numbers are not directly comparable with GPT-judged results, but all models
-> are scored identically. We do not compute the CoT-E step score.
+> are scored identically. We do not compute the CoT-E step score. To test whether models use the
+> diagram at all, we also evaluate the Text Only version (the same problems without the diagram)
+> and compare it with Text Dominant, paired by problem.
 
 Fill in X once the base-model agreement check (Section 8) is done, and N and Z after the MathVerse
 audit.

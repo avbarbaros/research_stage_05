@@ -150,3 +150,38 @@ def test_dataset_quirks():
     assert not score_response("<CONCLUSION>C</CONCLUSION>", "C\nD", "multi-choice", CHOICES)["correct"]
     # Vision Only: options live in the image, content answer scored as free form
     assert score_response("The true bearing is 090°T", "090^\\circ T", "multi-choice", {})["correct"]
+
+
+def test_multi_part_free_form():
+    gt = "-4.9\n-4.9"
+    assert score_response("-4.9\n-4.9", gt, "free-form")["correct"]
+    assert score_response("<CONCLUSION>-4.9 and -4.9</CONCLUSION>", gt, "free-form")["correct"]
+    assert not score_response("<CONCLUSION>-4.9</CONCLUSION>", gt, "free-form")["correct"]
+    assert not score_response("-4.9\n4.9", gt, "free-form")["correct"]
+
+
+def test_text_only_kept_separate_and_paired(tmp_path):
+    """Text Only logs are not pooled into MathVerse; the report pairs them with Text Dominant."""
+    from common.lmms_eval_runner import LmmsEvalRunner
+    from common.report import write_e5_1_report
+
+    out = tmp_path / "work" / "rl"
+    out.mkdir(parents=True)
+    # problems 1-4; with the diagram 1,2,3 correct, without it only 1
+    for task, right in (("mathverse_nojudge_text_dominant", {1, 2, 3}),
+                        ("mathverse_nojudge_text_only", {1})):
+        rows = [{"doc_id": i - 1, "target": "D", "filtered_resps": ["D" if i in right else "A"],
+                 "mathverse_rule_acc": {"answer": "D", "question_type": "multi-choice",
+                                        "choices": CHOICES, "problem_index": str(i)}}
+                for i in range(1, 5)]
+        (out / f"20260101_samples_{task}.jsonl").write_text("\n".join(map(json.dumps, rows)))
+
+    runner = LmmsEvalRunner(venv="/x", work_dir=str(tmp_path / "work"), task_map={
+        "MathVerse": "mathverse_nojudge", "MathVerse_TextOnly": "mathverse_nojudge_text_only"})
+    res = runner.parse_existing("rl", ["MathVerse", "MathVerse_TextOnly"])
+    assert res["MathVerse"]["total"] == 4 and res["MathVerse"]["Overall"] == 75.0
+    assert res["MathVerse_TextOnly"]["total"] == 4 and res["MathVerse_TextOnly"]["Overall"] == 25.0
+
+    items = {"rl": {b: res[b].pop("_items") for b in res}}
+    report = write_e5_1_report({"rl": res}, items, {"rl": "RL"}, tmp_path / "r.md").read_text()
+    assert "| `rl` | 75.0 | 25.0 | +50.0 | 2 | 0 | 4 |" in report

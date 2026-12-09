@@ -144,14 +144,14 @@ def _save_per_model(all_results: dict[str, dict[str, dict]], per_model_dir: Path
 
 def _write_mathverse_audits(cfg: dict, all_results: dict[str, dict[str, dict]],
                             output_dir: Path) -> None:
-    """mathverse_audit_{model}.csv: every item's answer, extraction and verdict, for
+    """{benchmark}_audit_{model}.csv: every item's answer, extraction and verdict, for
     manually checking the rule-based scorer."""
     runner = _make_runner(cfg)
     for model_key, bench_scores in all_results.items():
         for bench in bench_scores:
             if runner.task_for(bench).startswith("mathverse"):
                 path = runner.write_mathverse_audit(
-                    model_key, bench, output_dir / f"mathverse_audit_{model_key}.csv")
+                    model_key, bench, output_dir / f"{bench.lower()}_audit_{model_key}.csv")
                 if path:
                     log.info("MathVerse audit sheet: %s", path)
 

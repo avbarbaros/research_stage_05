@@ -36,8 +36,11 @@ lmms_eval:
   include_path: "lmms_eval_tasks"
   # Benchmark → lmms-eval task or group; unlisted benchmarks use their lowercased name.
   # mathverse_nojudge = MathVerse testmini, 5 versions × 788, scored by rules, no GPT judge
+  # MathVerse_TextOnly = the Text Dominant problems without the diagram; kept out of the
+  # MathVerse overall (which covers the 5 versions that have an image)
   task_map:
     MathVerse: mathverse_nojudge
+    MathVerse_TextOnly: mathverse_nojudge_text_only
 
 # ---------------------------------------------------------------------------
 # E5.1 — Diagnostic sweep
@@ -49,6 +52,7 @@ e5_1:
       - MMVP
     secondary:  # --include-secondary
       - MathVerse
+      - MathVerse_TextOnly
   models:  # also the column order in report.md
     - base
     - sft_baseline

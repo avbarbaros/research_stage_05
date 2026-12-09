@@ -57,6 +57,19 @@ def write_e5_1_report(
             "",
         ]
 
+    reliance = _image_reliance_table(results, items, models)
+    if reliance:
+        out += [
+            "## MathVerse: does the diagram help?",
+            "",
+            "Text Dominant and Text Only pose the same problems; Text Only removes the diagram. "
+            "Δ = Text Dominant − Text Only. A gap near zero means the model solves these "
+            "problems from the text alone. Paired by problem; McNemar as above.",
+            "",
+            reliance,
+            "",
+        ]
+
     for bench in benchmarks:
         for key, title, col in (("per_category", "by sub-task", "Sub-task"),
                                 ("per_question_type", "by question type", "Question type"),
@@ -131,6 +144,32 @@ def _pairwise_table(results, items, models, benchmarks) -> str:
                          str(b_only), str(a_only), str(len(shared)), p_cell])
     return _table(["Benchmark", "Comparison", "Δ (pp)", "Only 2nd correct",
                    "Only 1st correct", "Paired n", "McNemar p"], rows)
+
+
+def _image_reliance_table(results, items, models) -> str | None:
+    td_task, to_task = "mathverse_nojudge_text_dominant", "mathverse_nojudge_text_only"
+    rows = []
+    for m in models:
+        td = {k.split(":", 1)[1]: v for k, v in items.get(m, {}).get("MathVerse", {}).items()
+              if k.startswith(td_task + ":")}
+        to = {k.split(":", 1)[1]: v for k, v in items.get(m, {}).get("MathVerse_TextOnly", {}).items()
+              if k.startswith(to_task + ":")}
+        shared = td.keys() & to.keys()
+        if not shared:
+            continue
+        both = sum(td[k] and to[k] for k in shared)
+        td_only = sum(td[k] and not to[k] for k in shared)
+        to_only = sum(to[k] and not td[k] for k in shared)
+        neither = len(shared) - both - td_only - to_only
+        _, p = mcnemar_test(both, td_only, to_only, neither)
+        acc_td, acc_to = 100 * (both + td_only) / len(shared), 100 * (both + to_only) / len(shared)
+        rows.append([f"`{m}`", f"{acc_td:.1f}", f"{acc_to:.1f}", f"{acc_td - acc_to:+.1f}",
+                     str(td_only), str(to_only), str(len(shared)),
+                     f"{p:.3g}{' *' if p < 0.05 else ''}"])
+    if not rows:
+        return None
+    return _table(["Model", "Text Dominant", "Text Only", "Δ (pp)", "Only with diagram",
+                   "Only without diagram", "Paired n", "McNemar p"], rows)
 
 
 def _subtask_table(results, models, bench, key="per_category", col="Sub-task") -> str | None:

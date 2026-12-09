@@ -39,6 +39,16 @@ class LmmsEvalRunner:
     def task_for(self, benchmark: str) -> str:
         return self.task_map.get(benchmark.lower(), benchmark.lower())
 
+    def task_files(self, benchmark: str, samples: dict[str, Path]) -> dict[str, Path]:
+        """Sample logs belonging to benchmark: its task and {task}_* sub-tasks, minus any
+        sub-task mapped to a benchmark of its own (mathverse_nojudge_text_only belongs
+        to MathVerse_TextOnly, not to MathVerse)."""
+        bm = self.task_for(benchmark)
+        own = [v for v in self.task_map.values() if v != bm and v.startswith(bm + "_")]
+        return {t: p for t, p in samples.items()
+                if (t == bm or t.startswith(bm + "_"))
+                and not any(t == v or t.startswith(v + "_") for v in own)}
+
     @property
     def python(self) -> str:
         return str(self.venv / "bin" / "python")
@@ -177,7 +187,7 @@ class LmmsEvalRunner:
         results = {}
         for benchmark in benchmarks:
             bm = self.task_for(benchmark)
-            task_files = {t: p for t, p in samples.items() if t == bm or t.startswith(bm + "_")}
+            task_files = self.task_files(benchmark, samples)
             if not task_files:
                 log.warning("  %s: no sample logs found in %s", benchmark, output_dir)
                 continue
@@ -209,8 +219,7 @@ class LmmsEvalRunner:
         output_dir = self.work_dir.resolve() / model_label
         samples = self._latest_samples(output_dir)
         for benchmark in benchmarks:
-            bm = self.task_for(benchmark)
-            tasks = sorted(t for t in samples if t == bm or t.startswith(bm + "_"))
+            tasks = sorted(self.task_files(benchmark, samples))
             shown = 0
             for task in tasks:
                 with open(samples[task]) as f:
@@ -347,7 +356,8 @@ class LmmsEvalRunner:
         items: dict[str, bool] = {}
         for task, s, mv, _resp, scored in cls._mathverse_rows(task_files):
             ok = scored["correct"]
-            items[f"{task}:{s['doc_id']}"] = ok
+            # Keyed by problem so versions can be paired (Text Dominant vs Text Only)
+            items[f"{task}:{mv.get('problem_index', s['doc_id'])}"] = ok
             correct += ok
             total += 1
             unparsed += not scored["parsed"]
@@ -378,9 +388,8 @@ class LmmsEvalRunner:
         manual check of the rule-based scorer."""
         import csv
 
-        bm = self.task_for(benchmark)
         samples = self._latest_samples(self.work_dir.resolve() / model_label)
-        task_files = {t: p for t, p in samples.items() if t == bm or t.startswith(bm + "_")}
+        task_files = self.task_files(benchmark, samples)
         if not task_files:
             return None
         out_path.parent.mkdir(parents=True, exist_ok=True)

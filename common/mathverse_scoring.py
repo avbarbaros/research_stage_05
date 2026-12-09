@@ -308,6 +308,11 @@ def extract_mc(response: str, choices: dict[str, str]) -> str:
 
 
 def free_form_equal(pred: str, gt: str) -> bool:
+    gt_parts = [x for x in str(gt).splitlines() if x.strip()]
+    if len(gt_parts) > 1:  # multi-part answer ("-4.9\n-4.9"): match part by part, in order
+        pred_parts = [x for x in re.split(r"\n|;|,\s|\band\b", pred) if x.strip()]
+        return len(pred_parts) == len(gt_parts) and all(
+            free_form_equal(a, b) for a, b in zip(pred_parts, gt_parts))
     p, g = normalize(pred), normalize(gt)
     if not p or not g:
         return False
@@ -362,5 +367,7 @@ def score_response(response: str, answer: str, question_type: str,
             return {"correct": free_form_equal(span, answer), "pred": pred or span,
                     "parsed": bool(pred or span)}
         return {"correct": pred in gold, "pred": pred, "parsed": bool(pred)}
-    span, _ = final_answer_span(response)
+    span, source = final_answer_span(response)
+    if "\n" in str(answer).strip() and source == "last_line" and len(response.strip()) <= 80:
+        span = response.strip()  # multi-part answer written one part per line
     return {"correct": free_form_equal(span, str(answer)), "pred": span, "parsed": bool(span)}
